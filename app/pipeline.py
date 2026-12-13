@@ -294,13 +294,18 @@ class Pipeline:
             return []
         out = []
         for r in rows:
+            tid = r["tmdb_id"]
             try:
-                res = self.cleanup_execute([r["tmdb_id"]])
-                out.append({"tmdb_id": r["tmdb_id"], "title": r.get("title"),
-                            "results": res.get("results")})
-                log.info("自动清理 tmdb=%s %s", r["tmdb_id"], r.get("title"))
+                res = self.cleanup_execute([tid])
+                out.append({"tmdb_id": tid, "title": r.get("title"), "results": res.get("results")})
+                log.info("自动清理 tmdb=%s %s", tid, r.get("title"))
+                # 没删成（路径不在白名单/不存在/集数不全）就标记，避免每 30 秒重试刷日志
+                if not any((x.get("result") == "deleted") for x in res.get("results") or []):
+                    self.store.touch_item(tid, note="auto_failed:" +
+                                          ",".join(str(x.get("result")) for x in res.get("results") or [])[:80])
             except Exception as e:
-                log.warning("自动清理失败 tmdb=%s: %r", r["tmdb_id"], e)
+                log.warning("自动清理失败 tmdb=%s: %r", tid, e)
+                self.store.touch_item(tid, note="auto_failed:" + str(e)[:80])
         return out
 
     def cleanup_plan(self, tmdb_ids):

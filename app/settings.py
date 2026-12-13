@@ -71,8 +71,8 @@ DEFAULTS = {
         "max_per_run": 10,
         "only_finished": True,
         "require_archived": True,
-        "auto": False,                # 自动清理：需显式开启，且有冷静期
-        "auto_delay_hours": 24,     # 只允许删“已转存再分享”的条目，避免删掉还没转存的源文件
+        "auto": True,                 # 自动清理：转存成功后过了缓冲期就删源文件
+        "auto_delay_hours": 1,     # 只允许删“已转存再分享”的条目，避免删掉还没转存的源文件
         "require_complete": True,
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
         "delete_empty_parent": False,

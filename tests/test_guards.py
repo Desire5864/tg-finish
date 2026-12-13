@@ -101,6 +101,44 @@ ts = [threading.Thread(target=writer, args=(i,)) for i in range(4)]
 [t.join() for t in ts]
 check("4 线程并发写无异常", not errs, errs)
 
+print("=== 8. 自动清理：只处理 archived 且过了缓冲期 ===")
+tmp2 = tempfile.mkdtemp()
+root2 = os.path.join(tmp2, "Emby")
+old_dir = os.path.join(root2, "纪录片", "旧片 (2026) {tmdb-11}")
+new_dir = os.path.join(root2, "纪录片", "新片 (2026) {tmdb-12}")
+os.makedirs(old_dir)
+os.makedirs(new_dir)
+cfg2 = settings.load(os.path.join(os.path.dirname(__file__), "..", "config.example.yaml"))
+cfg2["library"]["root"] = root2
+cfg2["cleanup"].update({"allow_prefix": root2, "enabled": True, "dry_run": False,
+                        "auto": True, "auto_delay_hours": 1, "require_complete": False,
+                        "max_per_run": 5})
+st2 = Store(os.path.join(tmp2, "s.db"))
+st2.replace_library([
+    {"path": old_dir, "tmdb_id": 11, "title": "旧片", "year": 2026, "category": "纪录片",
+     "is_hot": 0, "mtime": time.time()},
+    {"path": new_dir, "tmdb_id": 12, "title": "新片", "year": 2026, "category": "纪录片",
+     "is_hot": 0, "mtime": time.time()},
+])
+st2.touch_item(11, state="archived", title="旧片", category="纪录片")
+st2.touch_item(12, state="archived", title="新片", category="纪录片")
+st2._q("UPDATE items SET archived_at=datetime('now','-2 hours') WHERE tmdb_id=11")
+cli2 = Cleaner(cfg2["cleanup"], lambda p: library.parse_dir_name(os.path.basename(p)) is not None)
+pipe3 = Pipeline(cfg2, st2, FakeTmdb(), None, cli2)
+res = pipe3.auto_cleanup()
+check("2 小时前的被自动删掉", not os.path.exists(old_dir) and
+      (st2.get_item(11) or {}).get("state") == "cleaned", res)
+check("刚转存的不动", os.path.isdir(new_dir) and
+      (st2.get_item(12) or {}).get("state") == "archived", st2.get_item(12))
+
+print("=== 9. 关闭 auto 时完全不碰文件 ===")
+cfg2["cleanup"]["auto"] = False
+os.makedirs(old_dir, exist_ok=True)
+st2.touch_item(11, state="archived", note=None)
+st2._q("UPDATE items SET archived_at=datetime('now','-2 hours') WHERE tmdb_id=11")
+pipe3.auto_cleanup()
+check("auto=false 不删除", os.path.isdir(old_dir))
+
 print("\n结果：通过 %d，失败 %d" % (len(ok), len(fail)))
 if fail:
     print("失败项：", fail)

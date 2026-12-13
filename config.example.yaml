@@ -100,9 +100,10 @@ cleanup:
   max_per_run: 10
   only_finished: true
   require_archived: true    # 只允许清理「已转存」的条目，防止删掉还没转存的源文件
-  # 自动清理：默认关闭。开启后只删「已转存且超过冷静期」的条目，每分钟巡检一次
-  auto: false
-  auto_delay_hours: 24
+  # 自动清理：转存成功、过了缓冲期就自动删源文件（连带 Symedia 的 strm）
+  # 只处理 archived 状态的条目；目录名必须是「名称 (年份) {tmdb-ID}」
+  auto: true
+  auto_delay_hours: 1
   require_complete: true
 
 notify:

@@ -150,7 +150,9 @@ class Store:
         """已转存、且转存时间早于 N 小时前的条目（用于自动清理）。"""
         return [dict(r) for r in self._q(
             "SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL "
-            "AND archived_at <= datetime('now', ?) ORDER BY archived_at", ("-%d hours" % int(hours),))]
+            "AND archived_at <= datetime('now', ?) "
+            "AND (note IS NULL OR note NOT LIKE '%auto_failed%') "
+            "ORDER BY archived_at", ("-%d hours" % int(hours),))]
 
     def get_item(self, tmdb_id):
         rows = self._q("SELECT * FROM items WHERE tmdb_id=?", (tmdb_id,))
