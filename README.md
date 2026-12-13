@@ -3,7 +3,10 @@
 监控 Telegram 资源频道的「完结」消息，解析影片分类/名称/年份/TMDB ID，比对 115 网盘本地库，
 对已完结的片子生成归档与清理计划；转存与删除默认只出清单、不动手。
 
-部署位置：NAS `192.168.3.36` → `/vol1/1000/docker/tg-finish`，容器 `tg-finish`，状态页 `http://192.168.3.36:8897/`。
+仓库：`https://github.com/Desire5864/tg-finish`（private）
+
+部署：Docker Compose，容器 `tg-finish`，端口映射 `8897:8897`，状态页 `http://<NAS-IP>:8897/`。
+容器内访问宿主的 NanShare（8115）与 CloudDrive2（19798）走 `host.docker.internal`。
 
 ---
 
@@ -100,7 +103,34 @@
   - 保存即写库并改内存配置，无需重启
 - **完结判定与动作**、**最近消息**、**动作日志**：15 秒自刷新
 
-## 5. 常用操作
+## 5. 部署
+
+```bash
+git clone https://github.com/Desire5864/tg-finish.git
+cd tg-finish
+cp secret.env.example secret.env    # 填 TG / TMDB / NanShare / CD2 凭据
+mkdir -p data
+cp config.example.yaml data/config.yaml   # 按需改频道、分类白名单、目录映射
+docker compose up -d --build
+```
+
+`docker-compose.yml` 关键项：
+
+```yaml
+ports:
+  - "8897:8897"                 # 状态页
+extra_hosts:
+  - "host.docker.internal:host-gateway"   # 容器内访问宿主上的 NanShare / CD2
+volumes:
+  - ./data:/data                # 配置、SQLite、session、链接缓存
+  - /path/to/CloudNAS:/CloudNAS # CD2 挂载的 115 目录（清理/归档需要）
+  - /path/to/media:/media       # Symedia 的 strm 根（清理时连带删）
+```
+
+改了代码后：`docker build -t tg-finish:1.0.0 . && docker compose up -d --force-recreate`。
+BuildKit 若因镜像源鉴权失败，用 `DOCKER_BUILDKIT=0 docker build -t tg-finish:1.0.0 .`。
+
+## 6. 常用操作
 
 ```bash
 cd /vol1/1000/docker/tg-finish
@@ -132,7 +162,7 @@ docker run --rm --network host \
   tg-finish:1.0.0 python /code/backfill.py
 ```
 
-## 6. 转存再分享怎么工作
+## 7. 转存再分享怎么工作
 
 面板的「STRM 生成目录」13 项就是"对应文件夹"，`path_index` 指向其中一项：
 
@@ -150,7 +180,7 @@ docker run --rm --network host \
 
 实测观察：115 网盘上不保留独立实体目录（临时副本被 NanShare 清理），strm 指向自己的分享直链，所以这部分不额外占可见空间。若要保留实体副本到分类目录，把 `transfer.strategy` 改成 `transfer`（走 `POST /api/discover/tg/transfer` + `target_cid`）。
 
-## 7. 关键配置
+## 8. 关键配置
 
 `data/config.yaml`：
 
@@ -203,7 +233,7 @@ cleanup:
   max_per_run: 10
 ```
 
-## 8. 清理源文件与记录
+## 9. 清理源文件与记录
 
 **清理**：状态页「完结判定与动作」里，`已完结/已转存` 的条目有「清理源文件」按钮。
 点击先出清单（路径 + 体积 + 连带的 strm），二次确认后才删。
@@ -233,7 +263,7 @@ config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `
 **监控起始时间**：`tg.start_from: "2026-12-13T16:30:00+08:00"`，早于该时间的消息直接跳过
 （不入库、不判定、不领取），避免把频道历史全部重跑一遍。留空则不限。
 
-## 9. 安全边界
+## 10. 安全边界
 
 1. 删除只允许发生在 `/CloudNAS/CloudDrive/115open/Emby` 之下，且目录名必须是 `名称 (年份) {tmdb-ID}` 形态。
 2. 集数不足（本地 < TMDB）一律拒绝删除。
@@ -241,7 +271,7 @@ config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `
 4. 凭据只在 `secret.env`（600），不进代码、不进日志、不进记忆。
 5. 换取 bot 链接有缓存，同一 `start` 参数只请求一次（会扣 bot 剩余次数，当前约 996）。
 
-## 10. 下一步
+## 11. 下一步
 
 - **开转存**：`transfer.enabled: true`、`transfer.dry_run: false`，`docker compose restart`。已实测的接口是 `POST /api/discover/tg/transfer`，目标目录由 `library.category_map` 推导并自动创建。
 - **开删除**：先跑一周 dry-run 对照状态页清单，再 `cleanup.enabled: true`。
