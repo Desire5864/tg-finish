@@ -272,19 +272,27 @@ class Pipeline:
         plan = self.cleanup_plan(tmdb_ids)
         results = self.cleaner.execute(plan["accepted"])
         for r in results:
-            self.store.log_action("cleanup", r.get("tmdb_id"), target=r["path"],
+            tid = r.get("tmdb_id")
+            self.store.log_action("cleanup", tid, target=r["path"],
                                   detail="%s | %s" % (r.get("size", ""), r.get("result", "")))
-            if r.get("result") == "deleted":
-                self.store.touch_item(r["tmdb_id"], state="cleaned", cleaned_at="now")
+            if r.get("result") == "deleted" and tid:
+                self.store.touch_item(tid, state="cleaned", cleaned_at="now")
         return {"plan": plan, "results": results}
 
     def cleanup_plan(self, tmdb_ids):
         paths, skipped = [], []
-        require_complete = self.cfg["cleanup"].get("require_complete", True)
+        ccfg = self.cfg["cleanup"]
+        require_complete = ccfg.get("require_complete", True)
+        # 默认只允许删「已经转存再分享过」的条目：
+        # 只判 finished 而没转存时删掉源文件，等于把片子丢了（这是数据丢失风险）。
+        states = ["archived", "cleaned"]
+        if not ccfg.get("require_archived", True):
+            states = ["finished"] + states
         for tid in tmdb_ids:
             item = self.store.get_item(tid) or {}
-            if self.cfg["cleanup"].get("only_finished", True) and item.get("state") not in (
-                    "finished", "archived", "cleaned"):
+            if item.get("state") not in states:
+                skipped.append({"path": item.get("local_path") or "(无)", "reason": "not_archived",
+                                "state": item.get("state")})
                 continue
             lib = self.store.find_library(tid)
             if require_complete and lib:

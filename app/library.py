@@ -86,5 +86,7 @@ def target_path(root, category, category_map, title, year, tmdb_id):
     sub = map_category(category, category_map, root)
     if not sub:
         return None
-    name = "%s (%d) {tmdb-%d}" % (title, year, tmdb_id)
+    # 标题里若带 / 或 \ 会被当成路径分隔符，导致多建一层目录
+    safe_title = str(title).replace("/", "／").replace("\\", "＼").strip() or "unknown"
+    name = "%s (%d) {tmdb-%d}" % (safe_title, year, tmdb_id)
     return os.path.join(root, sub.replace("/", os.sep), name)

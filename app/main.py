@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -54,15 +55,17 @@ def main():
              cfg["transfer"].get("enabled"), cfg["transfer"].get("dry_run"))
 
     pipe = Pipeline(cfg, store, tmdb, adapter, cleaner, notifier=None)
-    listener = TGListener(cfg, pipe)
+    # listener 可能因断线重建，用 holder 让闭包始终拿到当前实例
+    holder = {"listener": None}
     linkbot = LinkBot(None, os.path.join(data_dir, "link_cache.json"))
 
     def resolve_link(bot_ref, tmdb_id, title):
         """同步桥接：从 TG 主循环里向 bot 换 115 链接。"""
-        if loop is None or not loop.is_running() or listener.client is None:
+        cur = holder.get("listener")
+        if loop is None or not loop.is_running() or cur is None or cur.client is None:
             return None, None
         bot, _, start = str(bot_ref).partition("|")
-        linkbot.client = listener.client
+        linkbot.client = cur.client
         fut = asyncio.run_coroutine_threadsafe(
             linkbot.fetch(bot, start, expect_tmdb=tmdb_id, expect_title=title), loop)
         try:
@@ -74,11 +77,12 @@ def main():
     pipe.link_resolver = resolve_link
 
     def notifier(text):
-        if not (cfg["notify"].get("enabled") and cfg["notify"].get("tg_chat")):
+        cur = holder.get("listener")
+        if not (cfg["notify"].get("enabled") and cfg["notify"].get("tg_chat")) or cur is None:
             return
         try:
             fut = asyncio.run_coroutine_threadsafe(
-                listener.send(cfg["notify"]["tg_chat"], text), loop)
+                cur.send(cfg["notify"]["tg_chat"], text), loop)
             fut.result(timeout=20)
         except Exception as e:
             log.warning("通知失败: %r", e)
@@ -118,21 +122,41 @@ def main():
     global loop
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    stopped_by_user = False
-    try:
-        loop.run_until_complete(listener.run())
-    except KeyboardInterrupt:
-        log.info("收到退出信号")
-        stopped_by_user = True
-    except Exception as e:
-        log.exception("TG 监听异常退出: %r", e)
-    finally:
-        listener.stop()
 
-    if not stopped_by_user:
-        log.warning("TG 监听未运行，进程保持存活（仅状态页），修改配置后重启容器即可")
-        while True:
-            time.sleep(600)
+    stopped_by_user = {"v": False}
+
+    def _on_signal(signum, _frame):
+        log.info("收到信号 %s，准备退出", signum)
+        stopped_by_user["v"] = True
+        cur = holder.get("listener")
+        if cur:
+            cur.stop()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _on_signal)
+        except Exception:
+            pass
+
+    # 断线自动重连：TG 掉线（网络抖动、账号被限）后不再需要手动重启容器
+    while not stopped_by_user["v"]:
+        listener = TGListener(cfg, pipe)
+        holder["listener"] = listener
+        try:
+            loop.run_until_complete(listener.run())
+        except KeyboardInterrupt:
+            log.info("收到退出信号")
+            stopped_by_user["v"] = True
+        except Exception as e:
+            log.exception("TG 监听异常退出: %r", e)
+        finally:
+            try:
+                listener.stop()
+            except Exception:
+                pass
+        if not stopped_by_user["v"]:
+            log.warning("TG 监听已退出，300 秒后重连（状态页仍可用）")
+            time.sleep(300)
 
 
 loop = None

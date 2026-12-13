@@ -1,5 +1,6 @@
 """TMDB 查询与完结判定。"""
 import logging
+import time
 
 import requests
 
@@ -29,9 +30,22 @@ class TMDB:
             raise RuntimeError("TMDB_API_KEY 未配置")
         params.setdefault("api_key", self.key)
         params.setdefault("language", self.lang)
-        r = self.session.get(self.base + path, params=params, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        last = None
+        # 偶发 429/超时直接失败会让整条判定落空，重试一次即可覆盖大部分抖动
+        for attempt in (1, 2):
+            try:
+                r = self.session.get(self.base + path, params=params, timeout=self.timeout)
+                if r.status_code == 429:
+                    time.sleep(1.5)
+                    last = requests.HTTPError("429 Too Many Requests")
+                    continue
+                r.raise_for_status()
+                return r.json()
+            except requests.RequestException as e:
+                last = e
+                if attempt == 1:
+                    time.sleep(1.0)
+        raise last
 
     def tv(self, tmdb_id):
         d = self._get("/tv/%d" % int(tmdb_id))

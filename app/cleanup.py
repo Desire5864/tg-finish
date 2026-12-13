@@ -42,7 +42,11 @@ class Cleaner:
     def __init__(self, cfg, is_media_dir):
         self.cfg = cfg
         self.is_media_dir = is_media_dir
-        self.prefix = os.path.realpath(cfg.get("allow_prefix") or "")
+        raw_prefix = (cfg.get("allow_prefix") or "").strip()
+        # 注意：realpath("") 会返回当前工作目录，若直接用会让前缀校验失效。
+        # 所以先保留原始值，为空时整条清理链直接拒绝。
+        self.prefix = os.path.realpath(raw_prefix) if raw_prefix else ""
+        self.prefix_ok = bool(raw_prefix)
         self.dry_run = bool(cfg.get("dry_run", True))
         self.enabled = bool(cfg.get("enabled", False))
         self.max_per_run = int(cfg.get("max_per_run", 10))
@@ -55,8 +59,10 @@ class Cleaner:
             self.cd2 = Cd2Client()
 
     def allowed(self, path):
+        if not self.prefix_ok:
+            return False, "no_allow_prefix"      # 配置缺失：一律不删
         rp = os.path.realpath(path)
-        if not self.prefix or not rp.startswith(self.prefix + os.sep):
+        if not rp.startswith(self.prefix + os.sep):
             return False, "out_of_prefix"
         if not self.is_media_dir(rp):
             return False, "not_media_dir"
@@ -66,6 +72,8 @@ class Cleaner:
 
     def strm_targets(self, media_path):
         """实体目录 -> 对应的 strm 目录（按相对 allow_prefix 的路径映射到 strm_roots）。"""
+        if not self.prefix_ok:
+            return []
         rel = os.path.relpath(os.path.realpath(media_path), self.prefix)
         if rel.startswith(".."):
             return []

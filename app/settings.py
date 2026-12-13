@@ -6,6 +6,7 @@ DEFAULTS = {
     "app": {
         "host": "0.0.0.0",
         "port": 8897,
+        "auth_token": "",            # 非空时所有请求需带 token；空=仅允许局域网/本机
         "timezone": "Asia/Shanghai",
         "data_dir": "/data",
     },
@@ -69,6 +70,7 @@ DEFAULTS = {
         "allow_prefix": "/CloudNAS/CloudDrive/115open/Emby",
         "max_per_run": 10,
         "only_finished": True,
+        "require_archived": True,     # 只允许删“已转存再分享”的条目，避免删掉还没转存的源文件
         "require_complete": True,
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
         "delete_empty_parent": False,

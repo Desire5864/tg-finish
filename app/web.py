@@ -1,4 +1,7 @@
 """极简状态页 + 手动触发接口（stdlib）。"""
+import datetime
+import hmac
+import ipaddress
 import json
 import logging
 import threading
@@ -207,7 +210,11 @@ const CN={watching:'追更中',finished:'已完结',archived:'已转存',cleaned
 const cn=s=>CN[s]||s||'';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const stateCls=s=>(s==='finished'||s==='archived'||s==='cleaned')?'t-ok':(s==='watching'?'t-warn':'t-bad');
-async function j(u,o){const r=await fetch(u,o);return r.json();}
+const TOKEN=new URLSearchParams(location.search).get('token')||'';
+async function j(u,o){o=o||{};if(TOKEN){u+=(u.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(TOKEN);}
+  const r=await fetch(u,o);
+  if(!r.ok){const t=await r.text();throw new Error('HTTP '+r.status+' '+t.slice(0,120));}
+  return r.json();}
 
 const loaded={};
 function go(p){
@@ -375,9 +382,50 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    # ---------- 鉴权 ----------
+    def _client_is_private(self):
+        try:
+            ip = ipaddress.ip_address(self.client_address[0])
+            return ip.is_private or ip.is_loopback
+        except Exception:
+            return False
+
+    def _authorized(self, q):
+        """配置了 app.auth_token 就要求带 token；没配则只允许局域网/本机访问。
+
+        这样默认情况下外部网络拿不到删除接口，也不需要在页面上登录。
+        """
+        token = (self.cfg.get("app") or {}).get("auth_token") or ""
+        if not token:
+            return self._client_is_private()
+        given = (q.get("token") or [""])[0] or self.headers.get("X-Token") or ""
+        return hmac.compare_digest(str(given), str(token))
+
+    @staticmethod
+    def _int_param(q, name, default=0):
+        raw = (q.get(name) or [""])[0]
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return default
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        try:
+            if not self._authorized(q):
+                return self._send(403, {"error": "forbidden"})
+            self._route_get(u, q)
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            log.exception("GET %s 处理失败: %r", u.path, e)
+            try:
+                self._send(500, {"error": str(e)[:200]})
+            except Exception:
+                pass
+
+    def _route_get(self, u, q):
         p = u.path
         if p == "/":
             return self._send(200, PAGE, "text/html; charset=utf-8")
@@ -407,39 +455,52 @@ class Handler(BaseHTTPRequestHandler):
                               "share_path": mp.get("share_path", ""),
                               "local_dir": mp.get("local_dir", "")})
             return self._send(200, {"items": items, "include": inc, "exclude": exc})
-        if p == "/api/categories_legacy":
-            return self._send(200, {"categories": self.store.category_stats()})
         if p == "/api/records":
             day = (q.get("date") or [""])[0]
             if not day:
-                import datetime
                 day = datetime.date.today().isoformat()
             return self._send(200, {"date": day, "records": self.store.daily_records(day)})
         if p == "/api/actions":
             return self._send(200, {"actions": self.store.list_actions()})
-        if p == "/api/cleanup/plan":
+        if p in ("/api/cleanup/plan", "/api/library"):
             ids = (q.get("tmdb") or [""])[0]
             tids = [int(x) for x in ids.split(",") if x.strip().isdigit()]
             return self._send(200, self.pipeline.cleanup_plan(tids))
-        if p == "/api/library":
-            return self._send(200, self.pipeline.cleanup_plan([]))
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        try:
+            if not self._authorized(q):
+                return self._send(403, {"error": "forbidden"})
+            self._route_post(u, q)
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            log.exception("POST %s 处理失败: %r", u.path, e)
+            try:
+                self._send(500, {"error": str(e)[:200]})
+            except Exception:
+                pass
+
+    def _route_post(self, u, q):
         if u.path == "/api/scan":
             n = self.pipeline.rescan_library()
             return self._send(200, {"ok": True, "library": n})
         if u.path == "/api/judge":
-            tid = int((q.get("tmdb") or ["0"])[0])
+            tid = self._int_param(q, "tmdb")
             if not tid:
-                return self._send(400, {"error": "missing tmdb"})
-            return self._send(200, self.pipeline.judge(tid, trigger="manual"))
+                return self._send(400, {"error": "missing or invalid tmdb"})
+            # 判定可能要联网换链接（最长 2 分钟），放后台跑，避免浏览器/curl 超时
+            threading.Thread(target=self._judge_async, args=(tid,), daemon=True).start()
+            return self._send(202, {"ok": True, "accepted": True, "tmdb": tid,
+                                    "hint": "判定在后台执行，稍后刷新列表查看结果"})
         if u.path == "/api/categories":
-            n = int(self.headers.get("Content-Length") or 0)
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
-                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                body = json.loads(raw.decode("utf-8") or "{}")
             except Exception:
                 return self._send(400, {"ok": False, "error": "bad json"})
             inc = [x for x in (body.get("include") or []) if isinstance(x, str)]
@@ -451,9 +512,9 @@ class Handler(BaseHTTPRequestHandler):
             self.store.log_action("category_filter", detail="收录=%s 排除=%s" % (inc, exc))
             return self._send(200, {"ok": True, "include": inc, "exclude": exc})
         if u.path == "/api/cleanup/execute":
-            tid = int((q.get("tmdb") or ["0"])[0])
+            tid = self._int_param(q, "tmdb")
             if not tid:
-                return self._send(400, {"error": "missing tmdb"})
+                return self._send(400, {"error": "missing or invalid tmdb"})
             return self._send(200, self.pipeline.cleanup_execute([tid]))
         if u.path == "/api/cleanup/plan":
             ids = (q.get("tmdb") or [""])[0]
@@ -461,6 +522,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.pipeline.cleanup_plan(tids))
         return self._send(404, {"error": "not found"})
 
+    # ---------- 内部 ----------
+    def _judge_async(self, tid):
+        try:
+            self.pipeline.judge(tid, trigger="manual")
+        except Exception as e:
+            log.warning("后台判定失败 tmdb=%s: %r", tid, e)
 
 def serve(cfg, pipeline, store):
     Handler.pipeline = pipeline

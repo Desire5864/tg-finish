@@ -265,6 +265,22 @@ config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `
 
 ## 10. 安全边界
 
+**接口鉴权**：`app.auth_token` 为空时，只有局域网/本机可以访问（`ipaddress.is_private`
+判断客户端 IP），外网请求一律 403；填了 token 则要求 `?token=` 或 `X-Token` 头。
+
+**删除的四道闸**：
+
+| 闸 | 作用 | 位置 |
+|---|---|---|
+| 状态闸 | 只允许 `archived`（已转存再分享）或 `cleaned`；`finished` 但没转存的直接拒 | `cleanup.require_archived` |
+| 路径闸 | 真实路径必须在 `allow_prefix` 之下；**前缀为空时整条链拒绝**（防止 `realpath("")` 退化成当前目录） | `Cleaner.allowed` |
+| 命名闸 | 目录名必须是 `名称 (年份) {tmdb-ID}` | `library.parse_dir_name` |
+| 集数闸 | 本地集数 < TMDB 集数时拒绝 | `cleanup.require_complete` |
+
+**其它**：凭据只在 `secret.env`（600），不进仓库；`.gitignore` 排除 `data/`、`secret.env`；
+日志不打印 token/密码/分享链接以外的敏感值。
+
+
 1. 删除只允许发生在 `/CloudNAS/CloudDrive/115open/Emby` 之下，且目录名必须是 `名称 (年份) {tmdb-ID}` 形态。
 2. 集数不足（本地 < TMDB）一律拒绝删除。
 3. 单次最多删 10 个，逐个写 `actions` 日志。

@@ -76,8 +76,14 @@ class Store:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self._path = path
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self._conn.row_factory = sqlite3.Row
+        # WAL：读写不互相阻塞；busy_timeout 由上面的 timeout=30 提供
+        try:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.DatabaseError:
+            pass
         self._conn.executescript(SCHEMA)
         # 轻量迁移：老库补列
         for col in ("bot_ref", "channel_bot"):
@@ -154,13 +160,17 @@ class Store:
 
     def replace_library(self, rows):
         with self._lock:
-            self._conn.execute("DELETE FROM library_cache")
-            self._conn.executemany(
-                "INSERT OR REPLACE INTO library_cache(path,tmdb_id,title,year,category,is_hot,mtime) "
-                "VALUES(?,?,?,?,?,?,?)",
-                [(r["path"], r["tmdb_id"], r["title"], r["year"], r["category"], r["is_hot"], r["mtime"])
-                 for r in rows])
-            self._conn.commit()
+            try:
+                self._conn.execute("DELETE FROM library_cache")
+                self._conn.executemany(
+                    "INSERT OR REPLACE INTO library_cache(path,tmdb_id,title,year,category,is_hot,mtime) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    [(r["path"], r["tmdb_id"], r["title"], r["year"], r["category"], r["is_hot"], r["mtime"])
+                     for r in rows])
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()     # 扫描结果写一半失败时保留旧索引
+                raise
 
     def find_library(self, tmdb_id):
         return [dict(r) for r in self._q(
@@ -177,16 +187,20 @@ class Store:
 
     def daily_records(self, day):
         """某天的转存/再分享记录（按 tmdb 去重，取最后一次）。"""
+        # 取每个 tmdb 当天最后一条记录；不能直接 GROUP BY 后选非聚合列
+        # （SQLite 会返回组内任意一行的 kind/result/target，和 MAX(id) 那行不保证一致）
         rows = self._q(
-            """SELECT a.tmdb_id, MAX(a.id) AS id, MAX(a.ts) AS ts, a.kind, a.result,
-                      a.target, a.detail,
+            """SELECT a.id, a.ts, a.kind, a.result, a.target, a.detail, a.tmdb_id,
                       (SELECT title FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS title,
                       (SELECT category FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS category,
                       (SELECT year FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS year
                FROM actions a
-               WHERE a.kind IN ('reshare','transfer') AND date(a.ts,'localtime')=?
-               GROUP BY a.tmdb_id
-               ORDER BY id DESC""", (day,))
+               WHERE a.kind IN ('reshare','transfer')
+                 AND date(a.ts,'localtime')=?
+                 AND a.id = (SELECT MAX(b.id) FROM actions b
+                             WHERE b.tmdb_id=a.tmdb_id AND b.kind IN ('reshare','transfer')
+                               AND date(b.ts,'localtime')=?)
+               ORDER BY a.id DESC""", (day, day))
         return [dict(r) for r in rows]
 
     def category_stats(self):
