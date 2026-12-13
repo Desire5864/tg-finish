@@ -1,0 +1,204 @@
+"""SQLite 状态库：消息、条目、动作日志、本地库索引。"""
+import os
+import sqlite3
+import threading
+import time
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL,
+  msg_id INTEGER NOT NULL,
+  msg_date TEXT,
+  category TEXT,
+  title TEXT,
+  year INTEGER,
+  tmdb_id INTEGER,
+  season INTEGER,
+  episode INTEGER,
+  state TEXT,
+  spec TEXT,
+  size_text TEXT,
+  score TEXT,
+  link TEXT,
+  password TEXT,
+  bot_ref TEXT,
+  channel_bot TEXT,
+  raw TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(channel_id, msg_id)
+);
+CREATE TABLE IF NOT EXISTS items(
+  tmdb_id INTEGER PRIMARY KEY,
+  title TEXT,
+  year INTEGER,
+  category TEXT,
+  state TEXT DEFAULT 'watching',   -- watching | finished | archived | cleaned | skipped
+  local_path TEXT,
+  local_hot INTEGER DEFAULT 0,
+  finished_at TEXT,
+  archived_at TEXT,
+  cleaned_at TEXT,
+  note TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS actions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT DEFAULT CURRENT_TIMESTAMP,
+  kind TEXT,
+  tmdb_id INTEGER,
+  target TEXT,
+  detail TEXT,
+  result TEXT
+);
+CREATE TABLE IF NOT EXISTS library_cache(
+  path TEXT PRIMARY KEY,
+  tmdb_id INTEGER,
+  title TEXT,
+  year INTEGER,
+  category TEXT,
+  is_hot INTEGER DEFAULT 0,
+  mtime REAL,
+  scanned_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS kv(
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_lib_tmdb ON library_cache(tmdb_id);
+CREATE INDEX IF NOT EXISTS idx_msg_tmdb ON messages(tmdb_id);
+"""
+
+
+class Store:
+    def __init__(self, path):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self._path = path
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.executescript(SCHEMA)
+        # 轻量迁移：老库补列
+        for col in ("bot_ref", "channel_bot"):
+            try:
+                self._conn.execute("ALTER TABLE messages ADD COLUMN %s TEXT" % col)
+            except sqlite3.OperationalError:
+                pass
+        self._conn.commit()
+
+    def _q(self, sql, args=()):
+        with self._lock:
+            cur = self._conn.execute(sql, args)
+            rows = cur.fetchall()
+            self._conn.commit()
+            return rows
+
+    def upsert_message(self, m):
+        self._q(
+            """INSERT INTO messages(channel_id,msg_id,msg_date,category,title,year,tmdb_id,
+               season,episode,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(channel_id,msg_id) DO UPDATE SET
+                 state=excluded.state, link=excluded.link, password=excluded.password,
+                 bot_ref=excluded.bot_ref, channel_bot=excluded.channel_bot,
+                 spec=excluded.spec, size_text=excluded.size_text""",
+            (m["channel_id"], m["msg_id"], m.get("msg_date"), m.get("category"), m.get("title"),
+             m.get("year"), m.get("tmdb_id"), m.get("season"), m.get("episode"), m.get("state"),
+             m.get("spec"), m.get("size_text"), m.get("score"), m.get("link"), m.get("password"),
+             m.get("bot_ref"), m.get("channel_bot"), m.get("raw")),
+        )
+
+    def get_message(self, channel_id, msg_id):
+        rows = self._q("SELECT * FROM messages WHERE channel_id=? AND msg_id=?", (channel_id, msg_id))
+        return dict(rows[0]) if rows else None
+
+    def latest_finished_message(self, tmdb_id):
+        rows = self._q(
+            "SELECT * FROM messages WHERE tmdb_id=? AND state LIKE '%完结%' "
+            "ORDER BY id DESC LIMIT 1", (tmdb_id,))
+        return dict(rows[0]) if rows else None
+
+    def max_msg_id(self, channel_id):
+        rows = self._q("SELECT COALESCE(MAX(msg_id),0) FROM messages WHERE channel_id=?", (channel_id,))
+        return int(rows[0][0] or 0)
+
+    def touch_item(self, tmdb_id, **fields):
+        exists = self._q("SELECT 1 FROM items WHERE tmdb_id=?", (tmdb_id,))
+        if not exists:
+            self._q("INSERT INTO items(tmdb_id,updated_at) VALUES(?,datetime('now'))", (tmdb_id,))
+        if fields:
+            cols = ", ".join("%s=?" % k for k in fields)
+            self._q("UPDATE items SET %s, updated_at=datetime('now') WHERE tmdb_id=?" % cols,
+                    tuple(fields.values()) + (tmdb_id,))
+
+    def get_item(self, tmdb_id):
+        rows = self._q("SELECT * FROM items WHERE tmdb_id=?", (tmdb_id,))
+        return dict(rows[0]) if rows else None
+
+    def list_items(self, limit=300):
+        return [dict(r) for r in self._q(
+            "SELECT * FROM items ORDER BY updated_at DESC LIMIT ?", (limit,))]
+
+    def list_messages(self, limit=100):
+        return [dict(r) for r in self._q(
+            "SELECT * FROM messages ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def log_action(self, kind, tmdb_id=None, target="", detail="", result="ok"):
+        self._q("INSERT INTO actions(kind,tmdb_id,target,detail,result) VALUES(?,?,?,?,?)",
+                (kind, tmdb_id, target, detail, result))
+
+    def list_actions(self, limit=100):
+        return [dict(r) for r in self._q(
+            "SELECT * FROM actions ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def replace_library(self, rows):
+        with self._lock:
+            self._conn.execute("DELETE FROM library_cache")
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO library_cache(path,tmdb_id,title,year,category,is_hot,mtime) "
+                "VALUES(?,?,?,?,?,?,?)",
+                [(r["path"], r["tmdb_id"], r["title"], r["year"], r["category"], r["is_hot"], r["mtime"])
+                 for r in rows])
+            self._conn.commit()
+
+    def find_library(self, tmdb_id):
+        return [dict(r) for r in self._q(
+            "SELECT * FROM library_cache WHERE tmdb_id=? ORDER BY is_hot DESC", (tmdb_id,))]
+
+    def get_kv(self, key, default=None):
+        rows = self._q("SELECT value FROM kv WHERE key=?", (key,))
+        return rows[0][0] if rows else default
+
+    def set_kv(self, key, value):
+        self._q("INSERT INTO kv(key,value,updated_at) VALUES(?,?,datetime('now')) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')",
+                (key, value))
+
+    def daily_records(self, day):
+        """某天的转存/再分享记录（按 tmdb 去重，取最后一次）。"""
+        rows = self._q(
+            """SELECT a.tmdb_id, MAX(a.id) AS id, MAX(a.ts) AS ts, a.kind, a.result,
+                      a.target, a.detail,
+                      (SELECT title FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS title,
+                      (SELECT category FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS category,
+                      (SELECT year FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS year
+               FROM actions a
+               WHERE a.kind IN ('reshare','transfer') AND date(a.ts,'localtime')=?
+               GROUP BY a.tmdb_id
+               ORDER BY id DESC""", (day,))
+        return [dict(r) for r in rows]
+
+    def category_stats(self):
+        return [{"category": r[0] or "(未知)", "count": r[1]} for r in self._q(
+            "SELECT category, COUNT(*) FROM messages GROUP BY category ORDER BY COUNT(*) DESC")]
+
+    def stats(self):
+        g = lambda sql: self._q(sql)[0][0]
+        return {
+            "messages": g("SELECT COUNT(*) FROM messages"),
+            "items": g("SELECT COUNT(*) FROM items"),
+            "library": g("SELECT COUNT(*) FROM library_cache"),
+            "finished": g("SELECT COUNT(*) FROM items WHERE state IN ('finished','archived','cleaned')"),
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }

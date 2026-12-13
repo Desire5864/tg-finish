@@ -1,0 +1,106 @@
+app:
+  host: 0.0.0.0
+  port: 8897
+  data_dir: /data
+
+tg:
+  session_file: /data/tg.session
+  # 首次启动若 /data/tg.session 不存在，从 NanShare 的现成 session 复制一份
+  session_seed: /seed/tg_tg_5b4e04b5.session
+  proxy: http://192.168.3.36:7890
+  channels:
+    - -1004322674194        # 剧迷115影视完结频道（私有）
+  # 频道 -> 领取机器人：完结包的「领取资源」按钮会指向对应 bot，用该账号发 /start 换 115 链接
+  channel_bots:
+    "-1004322674194": gimy115_user_bot
+  listen: false
+  # 只处理此时间之后的消息（北京时间；留空=不限）。用于避免把历史消息全部重跑一遍
+  start_from: "2026-12-13T16:30:00+08:00"
+  poll_interval: 180
+  history_limit: 80
+
+tmdb:
+  language: zh-CN
+
+library:
+  root: /CloudNAS/CloudDrive/115open/Emby
+  hot_dir: 正在热更
+  scan_interval: 3600
+  category_map:
+    国产剧: 电视剧/国产剧
+    欧美剧: 电视剧/欧美剧
+    日韩剧: 电视剧/日韩剧
+    港台剧: 电视剧/港台剧
+    国漫: 动漫/国漫
+    日漫: 动漫/日漫
+    欧美漫: 动漫/欧美漫
+    纪录片: 纪录片
+    综艺: 综艺
+    日番: 日番
+    电影: 电影
+    儿童: 少儿
+    少儿: 少儿
+    # 未列出的分类（如 国产短剧 / 纪录片）不会被自动映射，只记录不动作
+
+finish:
+  # 分类过滤：include 非空时只处理这些分类；exclude 始终跳过。
+  # 频道里实际出现过的分类见状态页 /api/categories
+  # 按你的口径：只保留 8 类（TG 侧「儿童」对应本地「少儿」）
+  # 实际分类清单见状态页 /api/categories
+  include_categories:
+    - 国产剧
+    - 纪录片
+    - 日漫
+    - 日番
+    - 国漫
+    - 欧美漫
+    - 儿童
+    - 少儿
+    - 综艺
+  exclude_categories: []
+  # 类型黑名单：消息里「🎭 类型：剧情,同性」命中「同性」即跳过（不限分类）
+  exclude_genres:
+    - 同性
+  require_keyword: true
+  require_tmdb_ended: true
+  allow_episode_complete: true
+  recheck_hours: 6
+
+transfer:
+  enabled: true           # 已实测：转存再分享可用
+  dry_run: false
+  mode: nanshare
+  nanshare_base: http://host.docker.internal:8115   # 端口映射模式下用宿主别名；也可写局域网 IP
+  nanshare_pan_config: "115"   # NanShare 里的 115 配置名
+  strategy: reshare            # reshare=转存再分享（推荐）| transfer=只转存到目录
+  # 分类 -> NanShare「分享 STRM」输出目录名（面板里 strm_folders 的 name，改配置后不用改索引）
+  # 当前只保留 8 个分类，每个都对应一个「STRM 生成目录」
+  share_folder_map:
+    国产剧: 国产剧1
+    纪录片: 纪录片剧集
+    日漫: 日番            # 按你的口径：TG 分类「日漫」→ 目录「日番」
+    日番: 日番
+    国漫: 国漫
+    欧美漫: 欧美漫
+    儿童: 少儿            # 按你的口径：TG 分类「儿童」→ 本地目录「少儿」
+    少儿: 少儿
+    综艺: 综艺
+  # 已确认的接口（前端 chunk 提取 + 实测）：
+  #   POST /api/discover/tg/transfer  {share_link, target_cid}
+  #   POST /api/netdisks/115/folders/create {config_name,parent_cid,folder_name}
+  reshare:
+    enabled: false             # 转存后再调 /api/strm/share/submit（参数语义尚未实测）
+
+cleanup:
+  enabled: true           # 页面「清理源文件」按钮可执行（带二次确认）
+  dry_run: false
+  allow_prefix: /CloudNAS/CloudDrive/115open/Emby
+  max_per_run: 10
+  only_finished: true
+  require_complete: true
+
+notify:
+  enabled: false
+  tg_chat: ""
+  on_finish: true
+  on_error: true

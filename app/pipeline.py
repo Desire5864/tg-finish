@@ -1,0 +1,310 @@
+"""编排：消息 -> 完结判定 -> 本地库比对 -> 转存/归档/清理计划。"""
+import logging
+import os
+import threading
+
+from . import library, parser
+
+log = logging.getLogger("pipeline")
+
+
+class Pipeline:
+    def __init__(self, cfg, store, tmdb, adapter, cleaner, notifier=None, link_resolver=None):
+        self.cfg = cfg
+        self.store = store
+        self.tmdb = tmdb
+        self.adapter = adapter
+        self.cleaner = cleaner
+        self.notifier = notifier
+        self.link_resolver = link_resolver
+        self._lock = threading.Lock()
+
+    # ---------- 消息入口 ----------
+    def handle_message(self, rec, skip_judge=False):
+        """rec: channel_id, msg_id, msg_date, text, buttons"""
+        parsed = parser.parse(rec.get("text") or "")
+        if not parsed:
+            return None
+        kind, val = parser.extract_link(rec.get("buttons"))
+        link = rec.get("link")
+        pw = rec.get("password")
+        bot_ref = None
+        if link:
+            link, pw = parser.split_password(parser.normalize_link(link))
+        elif kind == "url":
+            link, pw = parser.split_password(parser.normalize_link(val))
+        elif kind == "bot":
+            # 频道可指定自己的领取机器人；未指定时沿用按钮里的 url 用户名
+            bot_ref = val
+        parsed.update({
+            "channel_id": rec["channel_id"],
+            "msg_id": rec["msg_id"],
+            "msg_date": rec.get("msg_date"),
+            "link": link,
+            "password": pw,
+            "bot_ref": bot_ref,
+            "channel_bot": rec.get("bot") or "",
+        })
+        self.store.upsert_message(parsed)
+        if not parsed.get("tmdb_id"):
+            return parsed
+
+        cat = parsed.get("category") or ""
+        inc = self.cfg["finish"].get("include_categories") or []
+        exc = self.cfg["finish"].get("exclude_categories") or []
+        genres = parsed.get("genres") or []
+        gexc = self.cfg["finish"].get("exclude_genres") or []
+        bad = [g for g in genres if g in gexc]
+        if bad:
+            self.store.log_action("genre_skip", parsed["tmdb_id"],
+                                  detail="分类=%s 类型=%s（命中黑名单 %s）" % (cat, genres, bad),
+                                  result="skipped")
+            parsed["skipped"] = "genre"
+            return parsed
+        if (inc and cat not in inc) or (cat in exc):
+            self.store.log_action("category_skip", parsed["tmdb_id"],
+                                  detail="分类=%s（白名单=%s 黑名单=%s）" % (cat, inc, exc),
+                                  result="skipped")
+            parsed["skipped"] = "category"
+            return parsed
+
+        self.store.touch_item(parsed["tmdb_id"],
+                              title=parsed["title"], year=parsed["year"],
+                              category=parsed["category"])
+        if not skip_judge and parsed.get("state") and "完结" in parsed["state"]:
+            self.judge(parsed["tmdb_id"], trigger="message", msg=parsed)
+        return parsed
+
+    # ---------- 完结判定 ----------
+    def judge(self, tmdb_id, trigger="manual", msg=None):
+        with self._lock:
+            return self._judge_locked(tmdb_id, trigger, msg)
+
+    def _judge_locked(self, tmdb_id, trigger, msg):
+        cfg_f = self.cfg["finish"]
+        item = self.store.get_item(tmdb_id) or {}
+        lib = self.store.find_library(tmdb_id)
+        local_path, local_hot, local_eps = None, 0, None
+        if lib:
+            top = [r for r in lib if r["is_hot"]] or lib
+            local_path = top[0]["path"]
+            local_hot = int(top[0]["is_hot"])
+            cnt = library.count_episodes(local_path)
+            local_eps = cnt["episodes"]
+
+        info = None
+        try:
+            info = self.tmdb.tv(tmdb_id)
+        except Exception as e:
+            log.warning("TMDB 查询失败 tmdb=%s: %r", tmdb_id, e)
+
+        finished, reason, evidence = self.tmdb.judge_finished(info, local_eps, cfg_f)
+        evidence.update({"trigger": trigger, "local_path": local_path,
+                         "local_hot": bool(local_hot), "local_episodes": local_eps})
+
+        result = {
+            "tmdb_id": tmdb_id,
+            "title": (info or {}).get("title") or item.get("title"),
+            "category": item.get("category"),
+            "finished": finished,
+            "reason": reason,
+            "evidence": evidence,
+            "actions": [],
+        }
+        if not finished:
+            self.store.log_action("judge", tmdb_id, detail="%s | %s" % (reason, evidence),
+                                  result="not_finished")
+            return result
+
+        self.store.touch_item(tmdb_id, state="finished", finished_at="now",
+                              note=reason)
+        self.store.log_action("judge", tmdb_id, detail="%s | %s" % (reason, evidence),
+                              result="finished")
+
+        # 无本地副本 -> 生成转存计划
+        if not local_path:
+            tr = self._plan_transfer(tmdb_id, item, msg)
+            result["actions"].append(tr)
+            if tr.get("ok") and not tr.get("dry_run"):
+                self.store.touch_item(tmdb_id, state="archived", archived_at="now")
+        else:
+            # 有本地副本且在热更目录 -> 归档计划（移动/复制由人工或后续模块执行）
+            plan = {
+                "kind": "archive",
+                "ok": True,
+                "from": local_path,
+                "to": self._target_for(item),
+                "mode": "move",
+                "note": "本地已存在，需从热更目录归档到分类目录",
+            }
+            self.store.log_action("archive_plan", tmdb_id, target=plan["to"],
+                                  detail=plan["from"], result="planned")
+            result["actions"].append(plan)
+
+        if self.notifier and self.cfg["notify"].get("on_finish"):
+            self.notifier(self._finish_text(result))
+        return result
+
+    def _target_for(self, item):
+        root = self.cfg["library"]["root"]
+        return library.target_path(root, item.get("category"),
+                                   self.cfg["library"].get("category_map") or {},
+                                   item.get("title") or "unknown",
+                                   item.get("year") or 0, item.get("tmdb_id") or 0)
+
+    def _plan_transfer(self, tmdb_id, item, msg):
+        # 定时巡检没有 msg，从库里补最近一条完结消息（含 115 链接 / bot 引用）
+        if not msg:
+            row = self.store.latest_finished_message(tmdb_id)
+            if row:
+                msg = {"link": row.get("link"), "password": row.get("password"),
+                       "bot_ref": row.get("bot_ref") or None,
+                       "channel_bot": row.get("channel_bot") or ""}
+        link = (msg or {}).get("link")
+        pw = (msg or {}).get("password")
+        # 完结包常见：按钮指向配套 bot，需要用 TG 账号换链接（会消耗 bot 次数，带缓存）
+        if not link and msg and msg.get("bot_ref") and self.link_resolver:
+            bot_ref = msg["bot_ref"]
+            forced = msg.get("channel_bot")
+            if forced:
+                _, _, start = bot_ref.partition("|")
+                bot_ref = "%s|%s" % (forced, start)
+            try:
+                link, pw = self.link_resolver(bot_ref, tmdb_id, item.get("title"))
+            except Exception as e:
+                self.store.log_action("transfer_plan", tmdb_id, detail="换取链接异常: %r" % e,
+                                      result="link_error")
+                return {"kind": "transfer", "ok": False, "reason": "link_error", "detail": str(e)}
+        if not msg or not link:
+            self.store.log_action("transfer_plan", tmdb_id, detail="无 115 链接",
+                                  result="missing_link")
+            return {"kind": "transfer", "ok": False, "reason": "missing_link"}
+        target = self._target_for(item)
+        rel = ""
+        if target:
+            try:
+                rel = os.path.relpath(target, self.cfg["library"]["root"]).replace("\\", "/")
+            except ValueError:
+                rel = ""
+
+        strategy = (self.cfg["transfer"].get("strategy") or "reshare").lower()
+        share_index, share_note = (None, "")
+        if strategy == "reshare":
+            try:
+                share_index, share_note = self.adapter.resolve_share_index(item.get("category") or "")
+            except Exception as e:
+                share_index, share_note = None, "解析分享目录失败: %r" % e
+
+        if self.cfg["transfer"].get("dry_run", True) or not self.cfg["transfer"].get("enabled", False):
+            self.store.log_action("transfer_plan", tmdb_id, target=rel or (target or ""),
+                                  detail="%s | strategy=%s | %s" % (link, strategy, share_note),
+                                  result="dry_run")
+            return {"kind": "transfer", "ok": True, "dry_run": True, "strategy": strategy,
+                    "link": link, "password": pw, "target": target, "target_rel": rel,
+                    "share_index": share_index, "share_note": share_note}
+
+        if strategy == "reshare":
+            if share_index is None:
+                self.store.log_action("transfer", tmdb_id, detail=share_note, result="no_share_folder")
+                return {"kind": "transfer", "ok": False, "reason": "no_share_folder", "detail": share_note}
+            r = self.adapter.submit_share_strm(link, reshare=True, path_index=share_index)
+            self.store.log_action("reshare", tmdb_id, target=share_note,
+                                  detail="%s -> %s" % (link, r.code), result=str(r.ok))
+            return {"kind": "reshare", "ok": r.ok, "code": r.code, "detail": r.detail,
+                    "target": target, "target_rel": rel, "share_index": share_index,
+                    "share_note": share_note}
+
+        if not rel:
+            self.store.log_action("transfer", tmdb_id, detail="无法推导目标目录（分类未映射）",
+                                  result="no_target")
+            return {"kind": "transfer", "ok": False, "reason": "no_target"}
+        r = self.adapter.transfer_share(link, pw, rel)
+        self.store.log_action("transfer", tmdb_id, target=rel,
+                              detail="%s -> %s" % (link, r.code), result=str(r.ok))
+        return {"kind": "transfer", "ok": r.ok, "code": r.code,
+                "detail": r.detail, "target": target, "target_rel": rel}
+
+    def _finish_text(self, r):
+        ev = r["evidence"]
+        return ("完结：%s（tmdb-%s）\n分类：%s\n判定：%s | TMDB=%s 集数=%s 本地=%s\n本地路径：%s\n动作：%s" % (
+            r["title"], r["tmdb_id"], r["category"], r["reason"], ev.get("status"),
+            ev.get("tmdb_episodes"), ev.get("local_episodes"), ev.get("local_path") or "无",
+            "；".join(a.get("kind", "") for a in r["actions"]) or "无"))
+
+    def category_map_info(self):
+        """分类 -> {STRM 目录名/路径, 本地归档目录}，供状态页展示映射。"""
+        share_map = self.cfg["transfer"].get("share_folder_map") or {}
+        local_map = self.cfg["library"].get("category_map") or {}
+        out = {}
+        for cat in set(list(share_map.keys()) + list(local_map.keys())):
+            info = {"share_dir": share_map.get(cat) or "", "share_path": "", "local_dir": local_map.get(cat) or ""}
+            if info["share_dir"]:
+                try:
+                    idx, note = self.adapter.resolve_share_index(cat)
+                    if idx is not None:
+                        folders = self.adapter.share_folders()
+                        info["share_path"] = (folders[idx] or {}).get("path") or ""
+                except Exception:
+                    pass
+            out[cat] = info
+        return out
+
+    # ---------- 本地库 ----------
+    def rescan_library(self):
+        root = self.cfg["library"]["root"]
+        rows = library.scan(root, self.cfg["library"].get("hot_dir", "正在热更"))
+        self.store.replace_library(rows)
+        self.store.log_action("library_scan", detail="%d 个条目" % len(rows))
+        log.info("本地库扫描完成：%d 条", len(rows))
+        return len(rows)
+
+    # ---------- 主动完结巡检 ----------
+    def check_hot_items(self, limit=50):
+        """对本地热更目录里的剧主动查 TMDB，避免漏 TG 消息。"""
+        items = [i for i in self.store.list_items(limit=limit)
+                 if i.get("state") == "watching"]
+        out = []
+        for it in items:
+            out.append(self.judge(it["tmdb_id"], trigger="scheduled"))
+        return out
+
+    def cleanup_execute(self, tmdb_ids):
+        plan = self.cleanup_plan(tmdb_ids)
+        results = self.cleaner.execute(plan["accepted"])
+        for r in results:
+            self.store.log_action("cleanup", r.get("tmdb_id"), target=r["path"],
+                                  detail="%s | %s" % (r.get("size", ""), r.get("result", "")))
+            if r.get("result") == "deleted":
+                self.store.touch_item(r["tmdb_id"], state="cleaned", cleaned_at="now")
+        return {"plan": plan, "results": results}
+
+    def cleanup_plan(self, tmdb_ids):
+        paths, skipped = [], []
+        require_complete = self.cfg["cleanup"].get("require_complete", True)
+        for tid in tmdb_ids:
+            item = self.store.get_item(tid) or {}
+            if self.cfg["cleanup"].get("only_finished", True) and item.get("state") not in (
+                    "finished", "archived", "cleaned"):
+                continue
+            lib = self.store.find_library(tid)
+            if require_complete and lib:
+                cnt = library.count_episodes(lib[0]["path"])["episodes"]
+                total = 0
+                try:
+                    total = int((self.tmdb.tv(tid) or {}).get("number_of_episodes") or 0)
+                except Exception:
+                    pass
+                if total and cnt < total:
+                    skipped.append({"path": lib[0]["path"], "reason": "incomplete",
+                                    "local": cnt, "tmdb": total})
+                    continue
+            for r in lib:
+                paths.append((r["path"], tid))
+        raw = [p for p, _ in paths]
+        tid_of = dict((p, t) for p, t in paths)
+        accepted, rejected = self.cleaner.plan(raw)
+        for item in accepted:
+            item["tmdb_id"] = tid_of.get(item["path"])
+        rejected.extend(skipped)
+        return {"accepted": accepted, "rejected": rejected,
+                "dry_run": self.cleaner.dry_run, "enabled": self.cleaner.enabled}

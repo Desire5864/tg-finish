@@ -1,0 +1,30 @@
+services:
+  tg-finish:
+    build: .
+    image: tg-finish:1.0.0
+    container_name: tg-finish
+    restart: unless-stopped
+    # 端口映射（不再用 host 网络）：容器内访问宿主服务走 host.docker.internal，
+    # 也可在 secret.env 里把 NS/CD2 地址直接写成局域网 IP
+    ports:
+      - "8897:8897"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - ./secret.env
+    environment:
+      - TZ=Asia/Shanghai
+      - CONFIG_PATH=/data/config.yaml
+    volumes:
+      - ./data:/data
+      # 115 网盘挂载（CD2），读写：归档移动与清理需要
+      - /vol1/1000/CloudNAS:/CloudNAS
+      # Symedia 整理出的 strm 根，删实体时连带删对应的 strm
+      - /vol1/1000/media:/media
+      # NanShare 配置只读：用于 seed TG session（若未自行登录）
+      - /vol1/1000/docker/nanshare/config:/seed:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

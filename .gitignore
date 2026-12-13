@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+data/
+secret.env
+*.session
+*.session-journal
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.idea/
+.vscode/

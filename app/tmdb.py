@@ -1,0 +1,77 @@
+"""TMDB 查询与完结判定。"""
+import logging
+
+import requests
+
+log = logging.getLogger("tmdb")
+
+ENDED_STATES = {"Ended", "Canceled", "Cancelled"}
+
+
+class TMDB:
+    def __init__(self, cfg):
+        self.base = "https://api.themoviedb.org/3"
+        self.key = cfg.get("api_key") or ""
+        self.lang = cfg.get("language", "zh-CN")
+        self.timeout = int(cfg.get("timeout", 20))
+        self.proxy = cfg.get("proxy") or None
+        self.session = requests.Session()
+        self.session.trust_env = False   # 不继承宿主环境里的 HTTP(S)_PROXY
+        if self.proxy:
+            self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    @property
+    def ready(self):
+        return bool(self.key)
+
+    def _get(self, path, **params):
+        if not self.ready:
+            raise RuntimeError("TMDB_API_KEY 未配置")
+        params.setdefault("api_key", self.key)
+        params.setdefault("language", self.lang)
+        r = self.session.get(self.base + path, params=params, timeout=self.timeout)
+        r.raise_for_status()
+        return r.json()
+
+    def tv(self, tmdb_id):
+        d = self._get("/tv/%d" % int(tmdb_id))
+        seasons = []
+        for s in d.get("seasons") or []:
+            seasons.append({
+                "season": s.get("season_number"),
+                "episodes": s.get("episode_count"),
+                "air_date": s.get("air_date"),
+            })
+        return {
+            "tmdb_id": d.get("id"),
+            "title": d.get("name") or d.get("original_name"),
+            "status": d.get("status"),
+            "first_air_date": d.get("first_air_date"),
+            "last_air_date": d.get("last_air_date"),
+            "number_of_seasons": d.get("number_of_seasons"),
+            "number_of_episodes": d.get("number_of_episodes"),
+            "in_production": d.get("in_production"),
+            "seasons": seasons,
+            "raw_status": d.get("status"),
+        }
+
+    def judge_finished(self, info, local_episodes=None, cfg=None):
+        """返回 (是否完结, 原因, 证据)。完结=终止状态 或 集数已齐。"""
+        cfg = cfg or {}
+        if not info:
+            return False, "tmdb_missing", {}
+        status = info.get("status") or ""
+        total = int(info.get("number_of_episodes") or 0)
+        ended = status in ENDED_STATES or info.get("in_production") is False
+        evidence = {"status": status, "tmdb_episodes": total, "local_episodes": local_episodes}
+
+        if cfg.get("require_tmdb_ended", True) and not ended:
+            if not (cfg.get("allow_episode_complete", True) and local_episodes and total
+                    and local_episodes >= total):
+                return False, "tmdb_not_ended", evidence
+        if cfg.get("allow_episode_complete", True) and local_episodes and total:
+            if local_episodes >= total:
+                return True, "episodes_complete", evidence
+        if ended:
+            return True, "tmdb_status_ended", evidence
+        return False, "not_finished", evidence

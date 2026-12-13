@@ -1,0 +1,248 @@
+# tg-finish · TG 频道完结收尾
+
+监控 Telegram 资源频道的「完结」消息，解析影片分类/名称/年份/TMDB ID，比对 115 网盘本地库，
+对已完结的片子生成归档与清理计划；转存与删除默认只出清单、不动手。
+
+部署位置：NAS `192.168.3.36` → `/vol1/1000/docker/tg-finish`，容器 `tg-finish`，状态页 `http://192.168.3.36:8897/`。
+
+---
+
+## 1. 已验证的能力（2026-12-13 实测）
+
+| 环节 | 状态 | 实测证据 |
+|---|---|---|
+| TG 账号复用 | ✅ | 复用 NanShare 已登录账号（`tg_5b4e04b5`，Wolffy），session 直连成功 |
+| 频道监听 | ✅ | 轮询「剧迷115影视完结频道（私有）」`-1004322674194`，每 180s 拉最新 80 条，游标落库防重复（爱影频道已移除） |
+| 消息解析 | ✅ | `🎥 国产剧: 疾风劲草 (2026) {tmdb-300451}` → 分类/名称/年份/TMDB/季集/体积/评分全字段 |
+| 完结判定 | ✅ | 关键词「完结」∩ TMDB：`Ended` 判完结，`Returning Series` 判未完结；集数对齐可单独判定（12/12、21/21） |
+| 本地库检索 | ✅ | `/CloudNAS/CloudDrive/115open/Emby` 扫出 **910** 个条目，按 `{tmdb-ID}` 精确匹配 |
+| 完结包取链接 | ✅ | 「📥 领取资源」按钮指向 `@gimy115_user_bot?start=claim_xxx`，发 `/start claim_xxx` 后从回复里取 115 正文链接，结果发到「剧迷Gimy｜会员中心」；带本地缓存，同一 claim 只领一次 |
+| 分类过滤 | ✅ 可勾选 | 状态页「分类筛选」卡片，勾收录/排除，保存后写库即时生效（DB 优先于 config.yaml）；不在白名单的消息只入库、不判定、不领取 |
+| 归档计划 | ✅ | 自动生成 `/Emby/<分类>/<名称 (年份) {tmdb-ID}>` 目标路径 |
+| 转存再分享 | ✅ 实测通过 | `POST /api/strm/share/submit {content, enable_reshare:true, path_index}`。345397 实测：13.05 秒完成，转存 + 生成 4 个 strm 到 `/movie_strm/share_strm/纪录片/纪录片剧集/一支叫西班牙的球队：世界冠军 (2026) {tmdb-345397}/`，直链 302 有效（`/api/share115/swll03n3fwj/...`） |
+| 分享目录映射 | ✅ | 面板「STRM 生成目录」13 项，按**目录名**匹配取 `path_index`（不硬编码索引，面板调整顺序也不会错） |
+| 清理计划 | ✅ | dry-run 统计体积，含**集数保护**：本地 1/15 集的《傲风》被拒绝，不删 |
+| 状态页 | ✅ | `http://192.168.3.36:8897/`，KPI / 条目 / 消息 / 动作日志，15s 自刷新 |
+
+当前库里：4 条消息、3 个条目（剧迷频道 12-12 之后），已判定完结 2 个。本地库索引 910 条。
+
+剧迷完结频道近 300 条的分类分布（实测，用于确定白名单）：
+
+| 分类 | 消息 | 其中完结 | | 分类 | 消息 | 其中完结 |
+|---|---|---|---|---|---|---|
+| 外语电影 | 68 | 0 | | 国漫 | 10 | 9 |
+| 欧美剧 | 60 | 60 | | 日韩泰电影 | 10 | 0 |
+| 纪录片 | 33 | 13 | | 日漫 | 9 | 8 |
+| 华语电影 | 26 | 0 | | 综艺 | 9 | 8 |
+| 国产剧 | 21 | 21 | | 泰印剧 | 9 | 9 |
+| 国产短剧 | 14 | 14 | | 日剧 | 8 | 7 |
+| 动画电影 | 14 | 0 | | 韩剧 | 5 | 5 |
+|  |  |  | | 儿童 | 3 | 3 |
+
+当前白名单（按你的口径，只留 8 类）：**国产剧 / 纪录片 / 日漫 / 日番 / 国漫 / 欧美漫 / 儿童 / 综艺**，黑名单为空。
+其中 TG 侧「儿童」对应本地「少儿」目录。电影类不会自动判完结（消息里没有完结标记）。
+
+## 2. 开关状态
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| 真实转存 | `transfer.enabled: true` `dry_run: false` | 已开启。实测：324799 非你之物 提交→「转存再分享」→ strm 落到 `电视剧/国产剧1`；345397 → `纪录片/纪录片剧集` |
+| 再分享 STRM | `transfer.reshare.enabled: false` | `/api/strm/share/submit {content,enable_reshare,path_index}` 参数语义未实测，暂不启用 |
+| 真实删除 | `cleanup.enabled: false` | 删除 115 实体文件不可逆，先长期 dry-run |
+| TG 实时事件 | `tg.listen: false` | Telethon 事件注册在本环境会卡住，改用 180s 轮询；完结消息时效性足够 |
+
+**当前没有任何一步在未确认的情况下改过网盘文件。**
+
+## 3. 目录与文件
+
+```
+/vol1/1000/docker/tg-finish/
+├── app/                 # 服务代码
+│   ├── main.py          # 入口：状态页 + 监听 + 定时任务
+│   ├── tglistener.py    # Telethon 轮询与游标
+│   ├── parser.py        # 频道消息 / 按钮解析
+│   ├── linkbot.py       # 向 @ayclub_bot 换取 115 链接（带缓存）
+│   ├── tmdb.py          # TMDB 查询与完结判定
+│   ├── library.py       # 115 库扫描、集数统计、目标路径
+│   ├── pipeline.py      # 编排：判定 → 比对 → 归档/转存/清理计划
+│   ├── cleanup.py       # 白名单删除（默认 dry-run）
+│   ├── transfer.py      # 转存适配层（默认 none）
+│   ├── store.py         # SQLite
+│   └── web.py           # 状态页
+├── data/
+│   ├── config.yaml      # 运行配置（改这里）
+│   ├── secret.env       # 凭据（600，勿外传）
+│   ├── state.db         # 消息/条目/动作/库索引
+│   ├── link_cache.json  # 已换取的 115 链接缓存
+│   └── tg.session       # 复用的 Telegram 登录态
+├── backfill.py          # 一次性回填：搜频道「完结」消息跑全链路
+├── docker-compose.yml
+└── Dockerfile
+```
+
+## 4. 状态页（侧边栏分页）
+
+`http://192.168.3.36:8897/`，左侧导航六个页面（窄屏自动变顶部标签）：
+
+| 页面 | 内容 |
+|---|---|
+| 概览 | KPI（消息/条目/本地库/已完结）+ 最近动作（已过滤库扫描等噪声） |
+| 分类与映射 | 单栏勾选，行内显示 STRM 生成目录与本地归档；未配置禁勾 |
+| 转存记录 | 按天查询当天完成的转存再分享 |
+| 完结判定 | 条目状态与「清理源文件」 |
+| 消息 | 频道最近抓取 |
+| 动作日志 | 判定/转存/清理全量记录 |
+
+- **KPI**：消息 / 条目 / 本地库 / 已完结
+- **监控分类与目录映射**：单栏勾选，勾上=监控并处理；同一行直接显示该分类的「STRM 生成目录」和「本地归档目录」
+  - 未配置映射的分类显示红色「未配置」，勾选框禁用
+  - 顶部开关「隐藏未配置映射的分类」，状态记在浏览器本地
+  - 保存即写库并改内存配置，无需重启
+- **完结判定与动作**、**最近消息**、**动作日志**：15 秒自刷新
+
+## 5. 常用操作
+
+```bash
+cd /vol1/1000/docker/tg-finish
+
+# 看运行状态
+docker ps --filter name=tg-finish
+docker logs --tail 50 tg-finish
+curl -s http://127.0.0.1:8897/api/stats
+
+# 改配置后生效
+vi data/config.yaml
+docker compose restart
+
+# 重新扫描本地库（也可点状态页，或等每小时自动）
+curl -X POST http://127.0.0.1:8897/api/scan
+
+# 手动判定某部片
+curl -X POST "http://127.0.0.1:8897/api/judge?tmdb=300451"
+
+# 清理清单（只出清单）
+curl "http://127.0.0.1:8897/api/cleanup/plan?tmdb=300451,292044"
+
+# 回填频道历史完结消息
+docker run --rm --network host \
+  -v /vol1/1000/docker/tg-finish:/code \
+  -v /vol1/1000/docker/tg-finish/data:/data \
+  -v /vol1/1000/CloudNAS:/CloudNAS \
+  --env-file secret.env -e CONFIG_PATH=/data/config.yaml -e LIMIT=15 \
+  tg-finish:1.0.0 python /code/backfill.py
+```
+
+## 6. 转存再分享怎么工作
+
+面板的「STRM 生成目录」13 项就是"对应文件夹"，`path_index` 指向其中一项：
+
+| 分类 | 目录名 | index | | 分类 | 目录名 | index |
+|---|---|---|---|---|---|---|
+| 国产剧 | 国产剧1 | 0 | | 日番 | 日番 | 6 |
+| 欧美剧 | 欧美剧 | 1 | | 日漫 | **日番** | 6 |
+| 日剧/韩剧/泰印剧 | 日韩剧 | 2 | | 纪录片 | 纪录片剧集 | 8 |
+| 欧美漫 | 欧美漫 | 3 | | 特摄剧 | 特摄剧剧集 | 9 |
+| 国漫 | 国漫 | 4 | | 综艺 | 综艺 | 10 |
+| 少儿 | 少儿 | 5 | | 哔哩哔哩 | 哔哩哔哩 | 11 |
+|  |  |  | | 洗版 | 洗版 | 12 |
+
+调用链：`submit(content=115链接, enable_reshare=true, path_index=N)` → NanShare 转存到自己的 115 → 用自己的分享生成 STRM → 落到对应目录 → 清理临时文件夹 → TG 推送。
+
+实测观察：115 网盘上不保留独立实体目录（临时副本被 NanShare 清理），strm 指向自己的分享直链，所以这部分不额外占可见空间。若要保留实体副本到分类目录，把 `transfer.strategy` 改成 `transfer`（走 `POST /api/discover/tg/transfer` + `target_cid`）。
+
+## 7. 关键配置
+
+`data/config.yaml`：
+
+```yaml
+tg:
+  channels: [-1004322674194]   # 剧迷115影视完结频道（私有）
+  channel_bots:                # 频道 -> 领取机器人
+    "-1004322674194": gimy115_user_bot
+  poll_interval: 180           # 轮询秒数
+  history_limit: 80            # 每次拉取条数
+
+library:
+  root: /CloudNAS/CloudDrive/115open/Emby
+  hot_dir: 正在热更
+  category_map:                # 频道分类 -> 归档目录
+    国产剧: 电视剧/国产剧
+    欧美剧: 电视剧/欧美剧
+    日韩剧: 电视剧/日韩剧
+    综艺: 综艺
+    国漫: 动漫/国漫
+    日漫: 动漫/日漫
+    日番: 日番
+
+finish:
+  include_categories:          # 白名单：非空时只处理这些分类
+    - 国产剧
+    - 欧美剧
+    - 日剧
+    - 韩剧
+    - 泰印剧
+    - 日漫
+    - 国漫
+    - 纪录片
+  exclude_categories: [综艺, 国产短剧, 儿童]
+  require_keyword: true        # 必须带「完结」
+  require_tmdb_ended: true     # TMDB 必须 Ended
+  allow_episode_complete: true # 或集数已齐
+
+transfer:
+  enabled: false               # 改 true 才会真转存
+  dry_run: true
+  api:
+    transfer_path: ""          # 待填 NanShare 转存端点
+
+cleanup:
+  enabled: false               # 改 true 才会真删
+  dry_run: true
+  allow_prefix: /CloudNAS/CloudDrive/115open/Emby   # 唯一允许删除的根
+  require_complete: true       # 本地集数不足 TMDB 集数时拒绝删除
+  max_per_run: 10
+```
+
+## 8. 清理源文件与记录
+
+**清理**：状态页「完结判定与动作」里，`已完结/已转存` 的条目有「清理源文件」按钮。
+点击先出清单（路径 + 体积 + 连带的 strm），二次确认后才删。
+
+- 删除走 CD2 挂载点（`shutil.rmtree`），等价于删除 115 网盘文件，删完网盘空间立即释放
+- **连带删除 Symedia 整理出的 strm**：按相对路径映射到 `cleanup.strm_roots`（当前 `/media`），
+  删实体时同步删 `strm_roots/<相对路径>`，避免 Emby 里留下死链
+- 实测：`一支叫西班牙的球队：世界冠军 (2026) {tmdb-345397}` → 实体 17.61GB（4 文件）+
+  `/media/纪录片/纪录片剧集/...` 4 个 strm，一次删净，条目状态变 `已清理`
+
+**删除走哪条路**：`cleanup.backend`
+
+| 值 | 行为 |
+|---|---|
+| `fuse`（当前，已实测） | 在 CD2 挂载点 `shutil.rmtree`，CD2 同步删 115 文件 |
+| `cd2`（当前默认） | 走 CD2 gRPC `DeleteFile(path)`，删除失败自动回退挂载删除 |
+
+CD2 gRPC 已实测：`GetSystemInfo` 免认证可用（返回 `version=1, user=zhan***.com`）；
+`DeleteFile(FileRequest{path})` 需要 `authorization: Bearer <token>`，无 token 返回 `UNAUTHENTICATED`。
+token 可由面板创建 API Token，或用 `GetToken(用户名, 密码)` 换取。
+启用方式：`data/secret.env` 写 `CD2_ADDR=127.0.0.1:19798` 与 `CD2_TOKEN=<token>`，
+config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `/CloudNAS/CloudDrive`
+剥成 CD2 视角的 `/115open/...`。
+
+**记录**：状态页「转存记录（按天查询）」，选日期看当天每部片的分类、标题、落点目录、结果。
+
+**监控起始时间**：`tg.start_from: "2026-12-13T16:30:00+08:00"`，早于该时间的消息直接跳过
+（不入库、不判定、不领取），避免把频道历史全部重跑一遍。留空则不限。
+
+## 9. 安全边界
+
+1. 删除只允许发生在 `/CloudNAS/CloudDrive/115open/Emby` 之下，且目录名必须是 `名称 (年份) {tmdb-ID}` 形态。
+2. 集数不足（本地 < TMDB）一律拒绝删除。
+3. 单次最多删 10 个，逐个写 `actions` 日志。
+4. 凭据只在 `secret.env`（600），不进代码、不进日志、不进记忆。
+5. 换取 bot 链接有缓存，同一 `start` 参数只请求一次（会扣 bot 剩余次数，当前约 996）。
+
+## 10. 下一步
+
+- **开转存**：`transfer.enabled: true`、`transfer.dry_run: false`，`docker compose restart`。已实测的接口是 `POST /api/discover/tg/transfer`，目标目录由 `library.category_map` 推导并自动创建。
+- **开删除**：先跑一周 dry-run 对照状态页清单，再 `cleanup.enabled: true`。
+- **归档执行**：目前只产出 `archive_plan`（从 `正在热更` 移到分类目录）。移动可用 CD2 的 `mv` 或 NanShare 的整理任务，需要你确认目录结构后再开。

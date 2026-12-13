@@ -1,0 +1,141 @@
+"""入口：组装各模块并常驻运行。"""
+import asyncio
+import json
+import logging
+import os
+import sys
+import threading
+import time
+
+from . import library, settings, web
+from .cleanup import Cleaner
+from .linkbot import LinkBot
+from .pipeline import Pipeline
+from .store import Store
+from .tglistener import TGListener
+from .tmdb import TMDB
+from .transfer import build as build_transfer
+
+log = logging.getLogger("main")
+
+
+def setup_logging():
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    logging.basicConfig(
+        level=getattr(logging, level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s | %(message)s",
+        stream=sys.stdout,
+    )
+
+
+def main():
+    setup_logging()
+    cfg = settings.load()
+    data_dir = cfg["app"]["data_dir"]
+    os.makedirs(data_dir, exist_ok=True)
+    store = Store(os.path.join(data_dir, "state.db"))
+    tmdb = TMDB(cfg["tmdb"])
+    if not tmdb.ready:
+        log.warning("TMDB_API_KEY 未配置，完结判定将全部失败")
+
+    # 分类筛选以页面保存的为准（DB 优先于 config.yaml）
+    for key in ("include_categories", "exclude_categories"):
+        saved = store.get_kv(key)
+        if saved:
+            try:
+                cfg["finish"][key] = json.loads(saved)
+                log.info("已载入页面保存的分类设置 %s=%s", key, cfg["finish"][key])
+            except Exception:
+                pass
+
+    cleaner = Cleaner(cfg["cleanup"], lambda p: library.parse_dir_name(os.path.basename(p)) is not None)
+    adapter = build_transfer(cfg["transfer"])
+    log.info("转存适配器: %s (enabled=%s dry_run=%s)", adapter.name,
+             cfg["transfer"].get("enabled"), cfg["transfer"].get("dry_run"))
+
+    pipe = Pipeline(cfg, store, tmdb, adapter, cleaner, notifier=None)
+    listener = TGListener(cfg, pipe)
+    linkbot = LinkBot(None, os.path.join(data_dir, "link_cache.json"))
+
+    def resolve_link(bot_ref, tmdb_id, title):
+        """同步桥接：从 TG 主循环里向 bot 换 115 链接。"""
+        if loop is None or not loop.is_running() or listener.client is None:
+            return None, None
+        bot, _, start = str(bot_ref).partition("|")
+        linkbot.client = listener.client
+        fut = asyncio.run_coroutine_threadsafe(
+            linkbot.fetch(bot, start, expect_tmdb=tmdb_id, expect_title=title), loop)
+        try:
+            return fut.result(timeout=120)
+        except Exception as e:
+            log.warning("换取链接超时/失败: %r", e)
+            return None, None
+
+    pipe.link_resolver = resolve_link
+
+    def notifier(text):
+        if not (cfg["notify"].get("enabled") and cfg["notify"].get("tg_chat")):
+            return
+        try:
+            fut = asyncio.run_coroutine_threadsafe(
+                listener.send(cfg["notify"]["tg_chat"], text), loop)
+            fut.result(timeout=20)
+        except Exception as e:
+            log.warning("通知失败: %r", e)
+
+    pipe.notifier = notifier
+
+    # 启动即扫一次本地库
+    try:
+        pipe.rescan_library()
+    except Exception as e:
+        log.warning("启动扫描本地库失败: %r", e)
+
+    web.serve(cfg, pipe, store)
+
+    def periodic():
+        scan_every = int(cfg["library"].get("scan_interval", 3600))
+        check_every = int(cfg["finish"].get("recheck_hours", 6)) * 3600
+        last_scan = last_check = time.time()
+        while True:
+            time.sleep(30)
+            now = time.time()
+            if now - last_scan >= scan_every:
+                last_scan = now
+                try:
+                    pipe.rescan_library()
+                except Exception as e:
+                    log.warning("定时扫描失败: %r", e)
+            if now - last_check >= check_every:
+                last_check = now
+                try:
+                    pipe.check_hot_items()
+                except Exception as e:
+                    log.warning("完结巡检失败: %r", e)
+
+    threading.Thread(target=periodic, daemon=True).start()
+
+    global loop
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    stopped_by_user = False
+    try:
+        loop.run_until_complete(listener.run())
+    except KeyboardInterrupt:
+        log.info("收到退出信号")
+        stopped_by_user = True
+    except Exception as e:
+        log.exception("TG 监听异常退出: %r", e)
+    finally:
+        listener.stop()
+
+    if not stopped_by_user:
+        log.warning("TG 监听未运行，进程保持存活（仅状态页），修改配置后重启容器即可")
+        while True:
+            time.sleep(600)
+
+
+loop = None
+
+if __name__ == "__main__":
+    main()
