@@ -279,6 +279,30 @@ class Pipeline:
                 self.store.touch_item(tid, state="cleaned", cleaned_at="now")
         return {"plan": plan, "results": results}
 
+    def auto_cleanup(self):
+        """自动清理：只处理「已转存且已过冷静期」的条目，默认关闭。
+
+        冷静期存在的意义：转存刚完成时判断可能有误（比如分类映射错），
+        留一段时间可以在页面上反悔，过期才自动删源文件。
+        """
+        ccfg = self.cfg["cleanup"]
+        if not ccfg.get("auto", False):
+            return []
+        hours = int(ccfg.get("auto_delay_hours", 24))
+        rows = self.store.archived_before(hours)
+        if not rows:
+            return []
+        out = []
+        for r in rows:
+            try:
+                res = self.cleanup_execute([r["tmdb_id"]])
+                out.append({"tmdb_id": r["tmdb_id"], "title": r.get("title"),
+                            "results": res.get("results")})
+                log.info("自动清理 tmdb=%s %s", r["tmdb_id"], r.get("title"))
+            except Exception as e:
+                log.warning("自动清理失败 tmdb=%s: %r", r["tmdb_id"], e)
+        return out
+
     def cleanup_plan(self, tmdb_ids):
         paths, skipped = [], []
         ccfg = self.cfg["cleanup"]

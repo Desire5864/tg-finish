@@ -116,6 +116,12 @@ def main():
                     pipe.check_hot_items()
                 except Exception as e:
                     log.warning("完结巡检失败: %r", e)
+            # 自动清理：开关关闭时 auto_cleanup 内部直接返回，不会碰文件
+            if cfg["cleanup"].get("auto"):
+                try:
+                    pipe.auto_cleanup()
+                except Exception as e:
+                    log.warning("自动清理失败: %r", e)
 
     threading.Thread(target=periodic, daemon=True).start()
 

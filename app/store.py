@@ -130,13 +130,27 @@ class Store:
         return int(rows[0][0] or 0)
 
     def touch_item(self, tmdb_id, **fields):
+        """更新条目。值为 "now" 时写成真实时间戳（datetime('now')），不是字面量。"""
         exists = self._q("SELECT 1 FROM items WHERE tmdb_id=?", (tmdb_id,))
         if not exists:
             self._q("INSERT INTO items(tmdb_id,updated_at) VALUES(?,datetime('now'))", (tmdb_id,))
-        if fields:
-            cols = ", ".join("%s=?" % k for k in fields)
-            self._q("UPDATE items SET %s, updated_at=datetime('now') WHERE tmdb_id=?" % cols,
-                    tuple(fields.values()) + (tmdb_id,))
+        if not fields:
+            return
+        parts, args = [], []
+        for k, v in fields.items():
+            if v == "now":
+                parts.append("%s=datetime('now')" % k)
+            else:
+                parts.append("%s=?" % k)
+                args.append(v)
+        self._q("UPDATE items SET %s, updated_at=datetime('now') WHERE tmdb_id=?" % ", ".join(parts),
+                tuple(args) + (tmdb_id,))
+
+    def archived_before(self, hours):
+        """已转存、且转存时间早于 N 小时前的条目（用于自动清理）。"""
+        return [dict(r) for r in self._q(
+            "SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL "
+            "AND archived_at <= datetime('now', ?) ORDER BY archived_at", ("-%d hours" % int(hours),))]
 
     def get_item(self, tmdb_id):
         rows = self._q("SELECT * FROM items WHERE tmdb_id=?", (tmdb_id,))
