@@ -12,6 +12,7 @@
 import json
 import logging
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -60,8 +61,19 @@ class NanShareAdapter:
                                      headers={"Content-Type": "application/json"})
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            # token 过期（面板重启/换密码）时自动重登一次，否则之后所有转存都会 401
+            if e.code in (401, 403) and getattr(self, "_can_relogin", True) and self.user:
+                self._can_relogin = False
+                try:
+                    if self.login():
+                        return self._request(method, path, body, params)
+                finally:
+                    self._can_relogin = True
+            raise
 
     def login(self):
         if not (self.user and self.password):

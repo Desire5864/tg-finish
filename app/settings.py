@@ -1,5 +1,7 @@
 """配置加载：YAML + 环境变量，敏感值只从 env 读。"""
+import logging
 import os
+
 import yaml
 
 DEFAULTS = {
@@ -18,7 +20,7 @@ DEFAULTS = {
         "channel_bots": {},          # 频道 id -> 领取机器人 username
         "poll_interval": 600,       # 补偿扫描间隔（秒）
         "history_limit": 80,        # 每次补偿扫描拉取条数
-        "listen": True,
+        "listen": False,
         "start_from": "",            # 只处理此时间之后的消息，留空=不限
     },
     "tmdb": {
@@ -60,9 +62,6 @@ DEFAULTS = {
         "dry_run": True,
         "mode": "nanshare",           # nanshare | none
         "nanshare_base": "http://127.0.0.1:8115",
-        "nanshare_user_env": "NS_USER",
-        "nanshare_pass_env": "NS_PASS",
-        "target_by_category": {},     # 分类 -> 目标 CID/路径，留空用 library 推导
     },
     "cleanup": {
         "enabled": False,
@@ -71,11 +70,11 @@ DEFAULTS = {
         "max_per_run": 10,
         "only_finished": True,
         "require_archived": True,
-        "auto": True,                 # 自动清理：转存成功后过了缓冲期就删源文件
-        "auto_delay_hours": 1,     # 只允许删“已转存再分享”的条目，避免删掉还没转存的源文件
+        # 自动清理：转存成功、过了缓冲期就删源文件（只处理 archived 条目）
+        "auto": True,
+        "auto_delay_hours": 1,
         "require_complete": True,
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
-        "delete_empty_parent": False,
     },
     "notify": {
         "enabled": False,
@@ -124,6 +123,8 @@ def load(path=None):
     if path and os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             user_cfg = yaml.safe_load(f) or {}
+    else:
+        logging.getLogger("settings").warning("配置文件不存在：%s，使用内置默认值", path)
     cfg = _clean(_deep_merge(DEFAULTS, user_cfg))
     for env, (sec, key) in _ENV_MAP.items():
         v = os.environ.get(env)

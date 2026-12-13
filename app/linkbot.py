@@ -20,18 +20,29 @@ from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl
 log = logging.getLogger("linkbot")
 
 
+def _u16_slice(text, offset, length):
+    """按 Telegram entity 的 UTF-16 偏移取子串（Python 字符串是码点，emoji 会占两位）。"""
+    try:
+        b = text.encode("utf-16-le")
+        return b[offset * 2:(offset + length) * 2].decode("utf-16-le", "ignore")
+    except Exception:
+        return text[offset:offset + length]
+
+
 class LinkBot:
-    def __init__(self, client, cache_path, quota_per_call=1):
+    def __init__(self, client, cache_path):
         self.client = client
         self.cache_path = cache_path
         self._cache = self._load()
-        self.quota_per_call = quota_per_call
 
     def _load(self):
         try:
             with open(self.cache_path, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            log.warning("链接缓存读取失败（将重新领取）: %r", e)
             return {}
 
     def _save(self):
@@ -92,8 +103,6 @@ class LinkBot:
                             self._save()
                             log.info("已从 %s 取到链接（key=%s）", bot_username, start_param)
                             return u, p
-                    else:
-                        pass
                 except Exception as e:
                     log.warning("轮询 bot 回复异常: %r", e)
             if attempt == 1:
@@ -110,7 +119,7 @@ class LinkBot:
         # 优先按 TextUrl 实体取，且其覆盖文本要匹配 tmdb/标题
         for e in (getattr(m, "entities", None) or []):
             if isinstance(e, MessageEntityTextUrl) and getattr(e, "url", None) and "115" in e.url:
-                covered = text[e.offset:e.offset + e.length]
+                covered = _u16_slice(text, e.offset, e.length)
                 if expect_tmdb and ("tmdb-%s" % expect_tmdb) not in covered:
                     continue
                 if not expect_tmdb and expect_title and expect_title not in covered:
@@ -119,12 +128,13 @@ class LinkBot:
                 return e.url, (mm.group(1) if mm else None)
             # MessageEntityUrl 没有 url 字段，URL 就是它覆盖的文本
             if isinstance(e, MessageEntityUrl):
-                u = text[e.offset:e.offset + e.length]
+                u = _u16_slice(text, e.offset, e.length)
                 if "115" in u:
                     mm = re.search(r"[?&]password=([0-9A-Za-z]+)", u)
                     return u, (mm.group(1) if mm else None)
         # 兜底：正文里直接出现链接
-        mm = re.search(r"https?://[^\s]*115[^\s]*", text)
+        mm = re.search(r"https?://[^\s\"'<>，。！？；：、（）【】「」]*115"
+                       r"[^\s\"'<>，。！？；：、（）【】「」]*", text)
         if mm:
             u = mm.group(0)
             p = re.search(r"[?&]password=([0-9A-Za-z]+)", u)

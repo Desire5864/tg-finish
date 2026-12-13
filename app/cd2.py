@@ -70,16 +70,30 @@ class Cd2Client:
             "http://", "").replace("https://", "").rstrip("/")
         self.token = token or os.environ.get("CD2_TOKEN") or ""
         self.timeout = timeout
+        self._ch = None
 
     @property
     def ready(self):
         return bool(grpc and self.token)
 
     def _channel(self):
-        return grpc.insecure_channel(self.addr)
+        # channel 复用：每次新建且不关闭会持续占用连接
+        if self._ch is None:
+            self._ch = grpc.insecure_channel(self.addr)
+        return self._ch
+
+    def close(self):
+        if self._ch is not None:
+            try:
+                self._ch.close()
+            finally:
+                self._ch = None
 
     def delete(self, paths):
         """批量删除；返回 (ok, detail)。路径用容器内视角（如 /115open/...）。"""
+        paths = [p for p in (paths or []) if p]
+        if not paths:
+            return False, "no paths"
         if not self.ready:
             return False, "cd2 backend 未就绪（缺 grpcio 或 CD2_TOKEN）"
         md = [("authorization", "Bearer " + self.token)]

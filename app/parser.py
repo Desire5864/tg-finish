@@ -33,7 +33,7 @@ RE_SCORE = re.compile(r"评\s*分\**\s*[:：]\s*(?P<score>\d+(?:\.\d+)?)")
 RE_GIMY_TITLE = re.compile(
     r"^\[(?P<kind>[^\]]{1,6})\]\s*[:：]\s*(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$"
 )
-RE_GIMY_EP = re.compile(r"^S(?P<season>\d{1,3})(?:E(?P<ep>\d{1,4})(?:-E?(?P<ep2>\d{1,4}))?).*?(?P<fin>完结)?\s*$")
+RE_GIMY_EP = re.compile(r"^S(?P<season>\d{1,3})(?:E(?P<ep>\d{1,4})(?:-E?(?P<ep2>\d{1,4}))?).*$")
 RE_GIMY_CAT = re.compile(r"分\s*类\s*[:：]\s*(?P<v>.+)$", re.M)
 RE_GIMY_TMDB = re.compile(r"TMDB\s*ID\s*[:：]\s*(?P<v>\d+)", re.I)
 RE_GIMY_GENRE = re.compile(r"类\s*型\s*[:：]\s*(?P<v>.+)$", re.M)
@@ -57,7 +57,7 @@ def _parse_gimy(lines, out):
     kind = m.group("kind")
 
     # 第 2 行可能是 SxxExx · 完结，也可能是规格；规格行取两者之外的第一个
-    for idx, line in enumerate(lines[1:4], start=1):
+    for line in lines[1:4]:
         s = _clean(line)
         me = RE_GIMY_EP.match(s)
         if me and me.group("season"):
@@ -75,7 +75,9 @@ def _parse_gimy(lines, out):
     mc = RE_GIMY_CAT.search(full)
     if mc:
         out["category"] = _clean(mc.group("v"))
-    elif kind in ("电影", "纪录片"):
+    elif kind == "纪录片":
+        out["category"] = "纪录片"
+    elif kind == "电影":
         out["category"] = "电影"
     mg = RE_GIMY_GENRE.search(full)
     if mg:
@@ -90,10 +92,11 @@ def _parse_gimy(lines, out):
     if msc:
         out["score"] = msc.group("v")
 
-    if "完结" in full:
-        out["state"] = "完结"
-    elif not out["state"]:
-        out["state"] = "热更"
+    if not out["state"]:
+        # 只认前 4 行里的明确标记（"· 完结" 或独占一行的 "完结"），
+        # 不能全文搜索：简介里出现“完结”会被误判成完结消息
+        marked = any(re.search(r"[·・]\s*完结|^完结\s*$", l) for l in lines[:4])
+        out["state"] = "完结" if marked else "热更"
     return out
 
 
@@ -111,8 +114,7 @@ def parse(text):
 
     # 剧迷 Gimy：[剧集]：标题 (年份)
     if lines[0].startswith("["):
-        got = _parse_gimy(lines, out)
-        return got if got and got.get("tmdb_id") else (got if got else None)
+        return _parse_gimy(lines, out)
 
     head = lines[0]
     # 去掉行首 emoji / 符号
@@ -144,7 +146,7 @@ def parse(text):
 
     # 状态可能在标题行末尾（标题解析已吃掉 season/episode，但“完结”不一定）
     if not out["state"]:
-        tail = head.split("}", 1)[-1].strip()
+        tail = head.split("}", 1)[1].strip() if "}" in head else ""
         mm = RE_STATE.match(tail)
         if mm:
             out["state"] = mm.group("state")
