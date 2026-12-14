@@ -103,7 +103,7 @@ cleanup:
   # 自动清理：转存成功、过了缓冲期就自动删源文件（连带 Symedia 的 strm）
   # 只处理 archived 状态的条目；目录名必须是「名称 (年份) {tmdb-ID}」
   auto: true
-  auto_delay_hours: 1
+  auto_delay_hours: 0     # 0=转存成功后的下一轮巡检即删（30 秒内）
   require_complete: true
 
 notify:

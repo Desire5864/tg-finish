@@ -165,25 +165,16 @@ class Pipeline:
         self.store.log_action("judge", tmdb_id, detail="%s | %s" % (reason, evidence),
                               result="finished")
 
-        # 无本地副本 -> 生成转存计划
-        if not local_path:
+        # 转存再分享：无论本地有没有副本都做（本地实体与「生成可分享链接」是两件事，
+        # 之前「本地有就跳过」会让已完结的片既没转存、也没归档，只剩一条计划）
+        if cfg_f.get("always_reshare", True) or not local_path:
             tr = self._plan_transfer(tmdb_id, item, msg)
             result["actions"].append(tr)
             if tr.get("ok") and not tr.get("dry_run"):
                 self.store.touch_item(tmdb_id, state="archived", archived_at="now")
-        else:
-            # 有本地副本且在热更目录 -> 归档计划（移动/复制由人工或后续模块执行）
-            plan = {
-                "kind": "archive",
-                "ok": True,
-                "from": local_path,
-                "to": self._target_for(item),
-                "mode": "move",
-                "note": "本地已存在，需从热更目录归档到分类目录",
-            }
-            self.store.log_action("archive_plan", tmdb_id, target=plan["to"],
-                                  detail=plan["from"], result="planned")
-            result["actions"].append(plan)
+
+        # 项目口径：完结 -> 转存再分享 -> 删网盘源文件。
+        # 不生成归档计划：源文件随后就要删，归档（移动）没有意义。
 
         if self.notifier and self.cfg["notify"].get("on_finish"):
             self.notifier(self._finish_text(result))

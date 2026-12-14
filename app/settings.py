@@ -56,6 +56,7 @@ DEFAULTS = {
         "require_tmdb_ended": True,   # TMDB 状态必须 Ended/Canceled
         "allow_episode_complete": True,  # 或 TMDB 集数与本地一致
         "trust_message_state": True,     # 消息标完结且集数一致即认完结（TMDB 状态常滞后）
+        "always_reshare": True,          # 本地已有副本也照样转存再分享（否则只剩一条归档计划）
         "recheck_hours": 6,
     },
     "transfer": {
@@ -73,7 +74,7 @@ DEFAULTS = {
         "require_archived": True,
         # 自动清理：转存成功、过了缓冲期就删源文件（只处理 archived 条目）
         "auto": True,
-        "auto_delay_hours": 1,
+        "auto_delay_hours": 0,
         "require_complete": True,
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
     },
