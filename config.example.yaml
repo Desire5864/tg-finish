@@ -104,7 +104,11 @@ cleanup:
   # 只处理 archived 状态的条目；目录名必须是「名称 (年份) {tmdb-ID}」
   auto: true
   auto_delay_minutes: 3   # 转存成功后等 3 分钟再删源文件（给 NanShare 队列留余量）
-  require_complete: true
+  require_complete: true  # 未转存的条目要求本地集数齐全才允许删
+  # 删除通道：cd2=CD2 gRPC DeleteFile（115 侧进回收站，可恢复）| fuse=挂载 shutil.rmtree（永久，慎用）
+  backend: cd2
+  cd2_path_prefix: /CloudNAS/CloudDrive   # 挂载路径 -> CD2 视角路径 的前缀
+  strm_roots: [/media]    # Symedia 整理出的 strm 根，删实体时连带删
 
 notify:
   enabled: false

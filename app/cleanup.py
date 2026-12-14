@@ -117,17 +117,22 @@ class Cleaner:
                 out.append(dict(item, result="rejected:" + why))
                 continue
             try:
-                if self.backend == "cd2" and self.cd2 is not None:
+                if self.backend == "cd2":
+                    if self.cd2 is None or not self.cd2.ready:
+                        # 不允许悄悄退回 shutil：FUSE 删除是永久删，与「进回收站可恢复」冲突
+                        out.append(dict(item, result="failed:cd2_not_ready"))
+                        log.warning("CD2 未就绪，跳过删除（不退回永久删除）: %s", item["path"])
+                        continue
                     cpath = item["path"]
                     if self.cd2_prefix and cpath.startswith(self.cd2_prefix):
                         cpath = cpath[len(self.cd2_prefix):] or "/"
                     okc, detail = self.cd2.delete([cpath])
-                    if okc:
-                        removed = ["entity:cd2"]
-                    else:
-                        log.warning("CD2 删除失败，回退挂载删除 %s: %s", cpath, detail)
-                        shutil.rmtree(item["path"])
-                        removed = ["entity:fuse_fallback"]
+                    if not okc:
+                        # 同样不回退：失败就留着，等下次或人工处理
+                        out.append(dict(item, result="failed:cd2:" + str(detail)[:80]))
+                        log.warning("CD2 删除失败，保留源文件 %s: %s", cpath, detail)
+                        continue
+                    removed = ["entity:cd2"]
                 else:
                     shutil.rmtree(item["path"])
                     removed = ["entity"]

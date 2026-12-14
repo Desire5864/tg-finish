@@ -76,6 +76,10 @@ DEFAULTS = {
         "auto": True,
         "auto_delay_minutes": 3,
         "require_complete": True,
+        # 删除通道：cd2=走 CD2 gRPC DeleteFile（115 侧进回收站，可恢复）；
+        # fuse=挂载点 shutil.rmtree（永久删除，慎用）
+        "backend": "cd2",
+        "cd2_path_prefix": "/CloudNAS/CloudDrive",
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
     },
     "notify": {
