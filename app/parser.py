@@ -44,51 +44,6 @@ RE_GIMY_SCORE = re.compile(r"评\s*分\s*[:：]\s*(?P<v>\d+(?:\.\d+)?)", re.M)
 EMOJI_PREFIX = "🎥📺🎬🎞️🍿 "
 
 
-# 规格串拆分（实测样本：4K WEB-DL HQ HDR10 60fps / 1080P CR WEB-DL / 4K MAX WEB-DL DV.HDR10 …）
-_RE_RES = re.compile(r"^(4K|2160P|1080P|720P|480P)$", re.I)
-_RE_FPS = re.compile(r"^(\d{2,3})FPS$", re.I)
-_RE_HDR = re.compile(r"^(HDR10\+?|HDR|DV|DOVI|SDR|HLG)$", re.I)
-_RE_SRC = re.compile(r"^(WEB-?DL|WEBRIP|BLU-?RAY|REMUX|HDTV|BDRIP|BD)$", re.I)
-RE_HQ = {"HQ", "CR", "高码"}
-RE_PLATFORM = {"netflix", "max", "itunes", "disney+", "friday", "amazon", "appletv",
-               "hulu", "prime", "bilibili", "youku", "iqiyi"}
-
-
-def split_spec(spec):
-    """把规格串拆成 分辨率/来源/高码率/画质/帧率/平台/其它。
-
-    只做确定性规则匹配，识别不了的原样进 other，不丢信息。
-    """
-    out = {"res": "", "src": "", "hq": "", "hdr": "", "fps": "",
-           "platform": "", "other": []}
-    hdrs = []
-    for tok in re.split(r"\s+", (spec or "").strip()):
-        if not tok:
-            continue
-        # 只有 DV.HDR10 这种「字母词.字母词」才拆；5.1 之类不能拆
-        parts = (tok.split(".") if re.match(r"^[A-Za-z][A-Za-z0-9+]*(\.[A-Za-z][A-Za-z0-9+]*)+$", tok)
-                 else [tok])
-        for piece in parts:
-            if not piece:
-                continue
-            if not out["res"] and _RE_RES.match(piece):
-                out["res"] = piece.upper().replace("2160P", "4K")
-            elif not out["fps"] and _RE_FPS.match(piece):
-                out["fps"] = piece.lower()
-            elif _RE_HDR.match(piece) and piece.upper() not in hdrs:
-                hdrs.append(piece.upper())
-            elif not out["src"] and _RE_SRC.match(piece):
-                out["src"] = piece.upper().replace("WEBRIP", "WEBRip")
-            elif not out["hq"] and piece.upper() in RE_HQ:
-                out["hq"] = piece.upper()
-            elif not out["platform"] and piece.lower() in RE_PLATFORM:
-                out["platform"] = piece
-            else:
-                out["other"].append(piece)
-    out["hdr"] = "+".join(hdrs)
-    return out
-
-
 def _clean(s):
     return (s or "").strip().strip("*").strip()
 

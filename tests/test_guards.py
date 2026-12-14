@@ -111,7 +111,8 @@ os.makedirs(new_dir)
 cfg2 = settings.load(os.path.join(os.path.dirname(__file__), "..", "config.example.yaml"))
 cfg2["library"]["root"] = root2
 cfg2["cleanup"].update({"allow_prefix": root2, "enabled": True, "dry_run": False,
-                        "auto": True, "auto_delay_hours": 1, "require_complete": False,
+                        "auto": True, "auto_delay_minutes": 3, "require_complete": False,
+                        "backend": "fuse",     # 本测试只验「过期该删」，通道单列测
                         "max_per_run": 5})
 st2 = Store(os.path.join(tmp2, "s.db"))
 st2.replace_library([
@@ -131,7 +132,24 @@ check("2 小时前的被自动删掉", not os.path.exists(old_dir) and
 check("刚转存的不动", os.path.isdir(new_dir) and
       (st2.get_item(12) or {}).get("state") == "archived", st2.get_item(12))
 
+print("=== 8b. backend=cd2 未就绪时必须保留源文件（禁止回退永久删） ===")
+cfg2["cleanup"]["backend"] = "cd2"
+cfg2["cleanup"]["auto"] = True
+os.makedirs(old_dir, exist_ok=True)
+st2.touch_item(11, state="archived", note=None)
+st2._q("UPDATE items SET archived_at=datetime('now','-2 hours') WHERE tmdb_id=11")
+# backend 在 Cleaner 构造时固定，必须重建实例（运行时改 cfg 不生效）
+cli_cd2 = Cleaner(cfg2["cleanup"], lambda p: library.parse_dir_name(os.path.basename(p)) is not None)
+pipe_cd2 = Pipeline(cfg2, st2, FakeTmdb(), None, cli_cd2)
+res_cd2 = pipe_cd2.auto_cleanup()
+reasons = [r.get("result") for item in res_cd2 for r in (item.get("results") or [])]
+check("CD2 未就绪不删源文件", os.path.isdir(old_dir), reasons)
+check("返回 failed:cd2_not_ready", any(str(r).startswith("failed:cd2") for r in reasons), reasons)
+check("标记 auto_failed", "auto_failed" in str((st2.get_item(11) or {}).get("note")),
+      (st2.get_item(11) or {}).get("note"))
+
 print("=== 9. 关闭 auto 时完全不碰文件 ===")
+cfg2["cleanup"]["backend"] = "fuse"
 cfg2["cleanup"]["auto"] = False
 os.makedirs(old_dir, exist_ok=True)
 st2.touch_item(11, state="archived", note=None)

@@ -97,26 +97,49 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #recs td:nth-child(1),#recs td:nth-child(2),#msgs td:nth-child(1),#msgs td:nth-child(2),
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
-#items table{table-layout:fixed;width:100%;min-width:1720px}
-#items th,#items td{padding:0 12px;height:46px;vertical-align:middle;white-space:nowrap}
-#items td.c-ttl{overflow:hidden}
-#items .c-sm,#items .c-md{color:var(--fg2)}
-#items .tmeta .kv{flex:0 0 auto;font-family:ui-monospace,Consolas,monospace;color:var(--fg)}
-#items .tmeta .kv i{font-style:normal;color:var(--muted);margin-right:4px;font-family:inherit}
-#items .tmeta .spec{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
-  color:var(--muted);flex:1 1 auto}
-#items th{font-size:11px;letter-spacing:.04em}
-/* 列宽：标题吃剩余宽度，其余按内容定宽（顺序：标题/年份/TMDB/分类/本地/原因/源文件/操作） */
-#items .c-ttl{width:268px}
-#items .c-sm{width:74px}
-#items .c-md{width:96px}
-#items .c-loc,#items .c-src{width:100px}
-#items .c-note{width:118px}
-#items .c-act{width:54px}
-#items td.c-ttl{overflow:hidden}
+/* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
+#items table{table-layout:fixed;width:100%;min-width:1120px}
+#items th,#items td{padding:0 10px;height:44px;vertical-align:middle;white-space:nowrap}
+#items th{font-size:11px;letter-spacing:.03em}
+#items td{color:var(--fg2)}
+#items td.c-ttl{overflow:hidden;color:var(--fg)}
+#items .specwrap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px}
+/* 列宽：标题吃剩余宽度，其余按内容定宽 */
+#items .c-ttl{width:auto;min-width:168px}
+#items .c-year{width:52px}
+#items .c-tmdb{width:64px}
+#items .c-season{width:50px}
+#items .c-epts{width:80px}
+#items .c-spec{width:168px}
+#items .c-files{width:56px}
+#items .c-size{width:74px}
+#items .c-cat{width:64px}
+#items .c-loc{width:82px}
+#items .c-note{width:100px}
+#items .c-src{width:86px}
+#items .c-act{width:50px}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
+
+/* 窄屏（内嵌面板、手机）：一行折叠成一张卡，不再横向滚动 */
+@media (max-width:1100px){
+  #items table{display:block;min-width:0;width:100%;table-layout:auto}
+  #items thead{display:none}
+  #items tbody{display:block}
+  #items tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));
+    gap:5px 12px;padding:11px 13px;border-bottom:1px solid var(--line);height:auto}
+  #items tbody tr:hover td{background:none}
+  #items td{display:flex;align-items:center;gap:6px;padding:0;height:auto;border:none;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+  #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
+  #items td.c-ttl{grid-column:1/-1;margin-bottom:3px;font-size:13.5px}
+  #items td.c-ttl::before,#items td.c-act::before{display:none}
+  #items td.c-note,#items td.c-spec{grid-column:span 2}
+  #items td.hide-sm{display:none}
+  #items td.c-act:empty{display:none}
+  #items .fxbox{min-width:0}
+}
 td b{font-weight:600}
 .tid{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
 .fxbox{display:flex;gap:5px;flex-wrap:nowrap;min-width:96px;align-items:center}
@@ -380,7 +403,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-sm">年份</th><th class="c-sm">TMDB</th><th class="c-sm">季</th><th class="c-md">集</th><th class="c-sm">分辨率</th><th class="c-md">来源</th><th class="c-sm">高码率</th><th class="c-md">画质</th><th class="c-sm">帧率</th><th class="c-sm">文件</th><th class="c-md">大小</th><th class="c-sm">分类</th><th class="c-md">本地副本</th><th class="c-md">判定原因</th><th class="c-md">网盘源文件</th><th class="c-act">操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-season">季</th><th class="c-epts">集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-loc">本地副本</th><th class="c-note">判定原因</th><th class="c-src">网盘源文件</th><th class="c-act">操作</th></tr></thead><tbody>'
       +it.map(r=>{
         const locTag = r.purged
           ? '<span class="fx n" title="源文件已删除">已删除</span>'
@@ -391,7 +414,7 @@ async function loadItems(){
           && (r.state==='archived'||r.state==='finished');
         const act = canClean
           ? '<button class="ghost mini" title="清理网盘源文件" onclick="doClean('+r.tmdb_id+')">清理</button>'
-          : '<span class="dim">—</span>';
+          : '';
         const dot=(on,txt,tip)=>{
           return '<span class="fx '+(on?'y':'n')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
         };
@@ -403,26 +426,22 @@ async function loadItems(){
         const prog = r.purged
           ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清除</span>'
           : purgeTxt;
+        // 13 列：与表头一一对应（此前残留了重复的 年份/TMDB/分类 三个 td，会挤宽表格）
+        const td=(k,cls,html)=>'<td class="'+cls+'" data-k="'+k+'">'+html+'</td>';
         return '<tr>'
           +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b></div></td>'
-          +'<td class="c-sm mono">'+esc(r.year||'—')+'</td>'
-          +'<td class="c-sm mono">'+esc(r.tmdb_id||'—')+'</td>'
-          +'<td class="c-sm mono">'+esc(r.m_season||'—')+'</td>'
-          +'<td class="c-md mono">'+esc(r.m_epts||'—')+'</td>'
-          +'<td class="c-sm">'+esc(r.m_res||'—')+'</td>'
-          +'<td class="c-md">'+esc(r.m_src||'—')+'</td>'
-          +'<td class="c-sm">'+esc(r.m_hq||'—')+'</td>'
-          +'<td class="c-md">'+esc(r.m_hdr||'—')+'</td>'
-          +'<td class="c-sm mono">'+esc(r.m_fps||'—')+'</td>'
-          +'<td class="c-sm mono">'+esc(r.m_files||'—')+'</td>'
-          +'<td class="c-md mono">'+esc(r.m_size||'—')+'</td>'
-          +'<td class="c-sm">'+esc(r.category||'—')+'</td>'
-          +'<td class="c-year num">'+esc(r.year||'—')+'</td>'
-          +'<td class="c-tmdb mono">'+esc(r.tmdb_id||'—')+'</td>'
-          +'<td class="c-cat">'+esc(r.category||'—')+'</td>'
-          +'<td class="c-loc"><div class="fxbox">'+locTag+'</div></td>'
-          +'<td class="c-note dim">'+esc(cn(r.note)||'—')+'</td>'
-          +'<td class="c-src"><div class="fxbox">'+prog+'</div></td>'
+          +td('年份','c-year mono',esc(r.year||'—'))
+          +td('TMDB','c-tmdb mono',esc(r.tmdb_id||'—'))
+          +td('季','c-season mono',esc(r.m_season||'—'))
+          +td('集','c-epts mono',esc(r.m_epts||'—'))
+          +td('规格','c-spec','<div class="specwrap" title="'+esc(r.m_spec||'')+'">'
+               +esc(r.m_spec||'—')+'</div>')
+          +td('文件','c-files mono',esc(r.m_files?r.m_files+' 个':'—'))
+          +td('大小','c-size mono',esc(r.m_size||'—'))
+          +td('分类','c-cat',esc(r.category||'—'))
+          +td('本地','c-loc'+(r.purged?' hide-sm':''),'<div class="fxbox">'+locTag+'</div>')
+          +td('原因','c-note dim',esc(cn(r.note)||'—'))
+          +td('网盘','c-src','<div class="fxbox">'+prog+'</div>')
           +'<td class="c-act">'+act+'</td></tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';

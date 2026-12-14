@@ -5,8 +5,6 @@ import sqlite3
 import threading
 import time
 
-from .parser import split_spec
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,13 +211,6 @@ class Store:
                     d["m_epts"] += "-E" + _n(ep_end)
             d["m_state"] = raw[3]
             d["m_spec"] = raw[4]
-            sp = split_spec(raw[4])
-            d["m_res"] = sp["res"] or "—"
-            d["m_src"] = sp["src"] or "—"
-            d["m_hq"] = sp["hq"] or "—"
-            d["m_hdr"] = sp["hdr"] or "—"
-            d["m_fps"] = sp["fps"] or "—"
-            d["m_plat"] = sp["platform"]
             d["m_size"] = raw[5]
             d["m_files"] = raw[6]
             d["has_source"] = int(d.get("lib_n") or 0) > 0
