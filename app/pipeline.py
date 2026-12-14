@@ -339,9 +339,13 @@ class Pipeline:
                 results = res.get("results") or []
                 out.append({"tmdb_id": tid, "title": r.get("title"), "results": results})
                 if not results:
-                    # 库里没有对应实体目录（可能还没被 Symedia 整理过来），不算失败，也不反复重试
-                    self.store.touch_item(tid, note="no_source")
-                    log.info("自动清理跳过 tmdb=%s：本地无源目录", tid)
+                    # 区分「本地没有目录」和「有目录但集数不全」，否则页面都显示成「无源可清」
+                    rej = (res.get("plan") or {}).get("rejected") or []
+                    reasons = [str(x.get("reason")) for x in rej]
+                    note = "incomplete" if "incomplete" in reasons else "no_source"
+                    self.store.touch_item(tid, note=note)
+                    log.info("自动清理跳过 tmdb=%s：%s %s", tid, note,
+                             [x.get("local") for x in rej if x.get("reason") == "incomplete"])
                     continue
                 log.info("自动清理 tmdb=%s %s", tid, r.get("title"))
                 # 有目录但没删成（白名单/集数不全/删除报错）才标记失败
@@ -369,7 +373,11 @@ class Pipeline:
                                 "state": item.get("state")})
                 continue
             lib = self.store.find_library(tid)
-            if require_complete and lib:
+            # 已转存成功（有完整分享）时不再要求本地集数齐全：
+            # 本地缺集的反而是不完整副本，留着只占空间。
+            # 未转存的（finished）仍要求集数齐全，避免把不完整的当完整的删。
+            archived = item.get("state") in ("archived", "cleaned")
+            if require_complete and lib and not archived:
                 cnt = library.count_episodes(lib[0]["path"])["episodes"]
                 total = 0
                 try:

@@ -164,8 +164,29 @@ class Store:
         return dict(rows[0]) if rows else None
 
     def list_items(self, limit=300):
-        return [dict(r) for r in self._q(
-            "SELECT * FROM items ORDER BY updated_at DESC LIMIT ?", (limit,))]
+        """条目 + 三个动作维度：是否已转存 / 是否已分享 / 网盘是否已清除。
+
+        state 只有单值，看不出「转存了但还没清盘」，所以按 actions 聚合出三个独立标记。
+        """
+        rows = self._q(
+            """SELECT i.*,
+                 (SELECT COUNT(*) FROM actions a WHERE a.tmdb_id=i.tmdb_id
+                    AND a.kind IN ('reshare','transfer') AND a.result='True')  AS persist_n,
+                 (SELECT COUNT(*) FROM actions a WHERE a.tmdb_id=i.tmdb_id
+                    AND a.kind='reshare' AND a.result='True')                  AS share_n,
+                 (SELECT a.detail FROM actions a WHERE a.tmdb_id=i.tmdb_id
+                    AND a.kind='reshare' AND a.result='True' ORDER BY a.id DESC LIMIT 1) AS share_detail
+               FROM items i ORDER BY i.updated_at DESC LIMIT ?""", (limit,))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["persisted"] = int(d.get("persist_n") or 0) > 0
+            d["shared"] = int(d.get("share_n") or 0) > 0
+            d["purged"] = bool(d.get("cleaned_at")) or d.get("state") == "cleaned"
+            d["no_source"] = "no_source" in str(d.get("note") or "")
+            d["incomplete"] = "incomplete" in str(d.get("note") or "")
+            out.append(d)
+        return out
 
     def list_messages(self, limit=100):
         return [dict(r) for r in self._q(
