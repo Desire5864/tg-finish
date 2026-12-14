@@ -283,7 +283,15 @@ S02 在另一个目录），单看一个目录会得出「集数不全」的错�
 
 服务端点与密钥放 `secret.env` 的 `EMBY_URL` / `EMBY_KEY`；查不到时自动退回目录计数。
 
-**完结集数**：解析消息里的 `S01E01-E12` 取出 `episode_end=12`，与 TMDB 总集数比较。
+**集数以 Emby 为准**：`app/emby.py` 按 TMDB id 找到该剧 Series，取
+`/emby/Shows/{id}/Episodes`，把 Path 映射到容器路径（`library.strm_map`：
+`/movie_strm/share_strm` → `/strm`）后只统计真实存在的集数。
+
+为什么不数目录文件：一部剧的两季常分散在不同 strm 目录（S01 在 `国产剧1`、
+S02 在别处），单看一个目录会得出「集数不全」的错误结论——《飞常日志》就因此被
+误判过（Emby 实际 20/20，本地目录只有 10）。取不到 Emby 时自动退回目录计数。
+端点与密钥放 `secret.env` 的 `EMBY_URL` / `EMBY_KEY`。
+
 判定以 TG 频道的完结标记为准（`message_ended`），TMDB 状态只作证据记录。
 TMDB 的 status 常滞后几天（剧已播完仍显示 Returning Series），集数也常把多季合并，
 不再作为前置条件。
