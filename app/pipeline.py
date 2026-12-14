@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import threading
+import time
 
 from . import library, parser
 
@@ -248,6 +249,9 @@ class Pipeline:
             r = self.adapter.submit_share_strm(link, reshare=True, path_index=share_index)
             self.store.log_action("reshare", tmdb_id, target=share_note,
                                   detail="%s -> %s" % (link, r.code), result=str(r.ok))
+            # 记下这次的分享链接，供「分享」列做有效性巡检
+            if r.ok:
+                self.store.set_share(tmdb_id, url=link, state=None, detail=None)
             return {"kind": "reshare", "ok": r.ok, "code": r.code, "detail": r.detail,
                     "target": target, "target_rel": rel, "share_index": share_index,
                     "share_note": share_note}
@@ -357,6 +361,24 @@ class Pipeline:
             except Exception as e:
                 log.warning("自动清理失败 tmdb=%s: %r", tid, e)
                 self.store.touch_item(tid, note="auto_failed:" + str(e)[:80])
+        return out
+
+    def check_shares(self, limit=8):
+        """校验到期（默认 6 小时）的分享链接，写入 ok / gone。"""
+        from . import sharecheck
+        rows = self.store.shares_due(hours=int(self.cfg["transfer"].get("share_check_hours", 6)),
+                                     limit=limit)
+        out = []
+        for r in rows:
+            state, detail = sharecheck.check(r["share_url"])
+            self.store.set_share(r["tmdb_id"], state=state, detail=detail)
+            out.append({"tmdb_id": r["tmdb_id"], "state": state, "detail": detail})
+            if state == "gone":
+                log.warning("分享失效 tmdb=%s %s：%s", r["tmdb_id"], r.get("title"), detail)
+            time.sleep(1.2)      # 别把 115 接口打太急
+        if out:
+            log.info("分享巡检完成：%d 条，失效 %d", len(out),
+                     sum(1 for x in out if x["state"] == "gone"))
         return out
 
     def cleanup_plan(self, tmdb_ids):

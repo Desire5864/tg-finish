@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS items(
   archived_at TEXT,
   cleaned_at TEXT,
   note TEXT,
+  share_url TEXT,                  -- 转存再分享得到的 115 链接（含密码）
+  share_state TEXT,                -- ok | gone | unknown（后台校验写入）
+  share_checked TEXT,              -- 最近一次校验时间
+  share_detail TEXT,               -- 失效原因原文 / 分享标题
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS actions(
@@ -95,7 +99,43 @@ class Store:
                 self._conn.execute("ALTER TABLE messages ADD COLUMN %s TEXT" % col)
             except sqlite3.OperationalError:
                 pass
+        for col in ("share_url", "share_state", "share_checked", "share_detail"):
+            try:
+                self._conn.execute("ALTER TABLE items ADD COLUMN %s TEXT" % col)
+            except sqlite3.OperationalError:
+                pass
         self._conn.commit()
+
+    # ---------- 分享链接 ----------
+    def set_share(self, tmdb_id, url=None, state=None, detail=None):
+        """写分享链接 / 校验结果。state: ok | gone | unknown"""
+        if tmdb_id is None:
+            return
+        if not self._q("SELECT 1 FROM items WHERE tmdb_id=?", (tmdb_id,)):
+            self._q("INSERT INTO items(tmdb_id,updated_at) VALUES(?,datetime('now'))", (tmdb_id,))
+        parts, args = [], []
+        if url is not None:
+            parts.append("share_url=?")
+            args.append(url)
+        if state is not None:
+            parts += ["share_state=?", "share_checked=datetime('now')"]
+            args.append(state)
+        if detail is not None:
+            parts.append("share_detail=?")
+            args.append(str(detail)[:200])
+        if not parts:
+            return
+        self._q("UPDATE items SET %s WHERE tmdb_id=?" % ", ".join(parts),
+                tuple(args) + (tmdb_id,))
+
+    def shares_due(self, hours=6, limit=20):
+        """需要重新校验的分享：有链接，且从未校验或已超过 N 小时。"""
+        return [dict(r) for r in self._q(
+            """SELECT tmdb_id, title, share_url, share_state, share_checked FROM items
+               WHERE share_url IS NOT NULL AND share_url<>''
+                 AND (share_checked IS NULL OR share_checked <= datetime('now', ?))
+               ORDER BY share_checked IS NOT NULL, share_checked LIMIT ?""",
+            ("-%d hours" % int(hours), int(limit)))]
 
     def _q(self, sql, args=()):
         with self._lock:
@@ -183,6 +223,7 @@ class Store:
                  (SELECT m.season || '|' || IFNULL(m.episode,'') || '|' || IFNULL(m.episode_end,'')
                          || '|' || IFNULL(m.state,'') || '|' || IFNULL(m.spec,'')
                          || '|' || IFNULL(m.size_text,'') || '|' || IFNULL(m.files,'')
+                         || '|' || IFNULL(m.msg_date,'')
                     FROM messages m WHERE m.tmdb_id=i.tmdb_id ORDER BY m.id DESC LIMIT 1) AS msg_meta
                FROM items i ORDER BY i.updated_at DESC LIMIT ?""", (limit,))
         out = []
@@ -195,7 +236,7 @@ class Store:
             d["incomplete"] = "incomplete" in str(d.get("note") or "")
             # 最近一条消息的 集数/规格/大小/文件数（拆成前端可直接用的字段）
             raw = str(d.get("msg_meta") or "").split("|")
-            raw += [""] * (7 - len(raw))
+            raw += [""] * (8 - len(raw))
             season, ep, ep_end = raw[0], raw[1], raw[2]
             def _n(v):
                 try:
@@ -213,7 +254,14 @@ class Store:
             d["m_spec"] = raw[4]
             d["m_size"] = raw[5]
             d["m_files"] = raw[6]
+            d["m_time"] = raw[7]
             d["has_source"] = int(d.get("lib_n") or 0) > 0
+            st = str(d.get("share_state") or "")
+            d["has_share"] = bool(d.get("share_url"))
+            d["share_ok"] = st == "ok"
+            d["share_gone"] = st == "gone"
+            d["share_wait"] = d["has_share"] and st not in ("ok", "gone")
+            d["share_err"] = d.get("share_detail") or ""
             # 本地副本路径不再展示：/Emby 是 CD2 挂载的网盘目录，不是本地磁盘；
             # 本地 strm 由 CD2 通知 Symedia 同步删除。has_source 仅供按钮判断。
             d["src_path"] = d.get("lib_path") or d.get("local_path") or ""

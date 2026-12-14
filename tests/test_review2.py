@@ -65,6 +65,16 @@ c = Cd2Client(addr="127.0.0.1:1", token="")
 check("空列表不发起请求", c.delete([])[1] == "no paths", c.delete([]))
 check("无 token 时不就绪", c.ready is False and "未就绪" in c.delete(["/x"])[1], c.delete(["/x"]))
 
+print("=== 分享链接解析 ===")
+from app.sharecheck import parse_share
+c1, p1 = parse_share("https://115cdn.com/s/swlqzfn33xj?password=m078")
+check("取到 share_code", c1 == "swlqzfn33xj", c1)
+check("取到密码", p1 == "m078", p1)
+c2, p2 = parse_share("https://115cdn.com/s/abc")
+check("无密码链接", c2 == "abc" and p2 == "", (c2, p2))
+c3, p3 = parse_share("not a url")
+check("非法链接返回 None", c3 is None, c3)
+
 print("\n结果：通过 %d，失败 %d" % (len(ok), len(fail)))
 if fail:
     print("失败项：", fail)

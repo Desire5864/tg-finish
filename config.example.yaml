@@ -75,6 +75,9 @@ transfer:
   nanshare_base: http://127.0.0.1:8115   # host 网络下直接访问宿主
   nanshare_pan_config: "115"   # NanShare 里的 115 配置名
   strategy: reshare            # reshare=转存再分享（推荐）| transfer=只转存到目录
+  # 分享链接巡检：115 会因违规取消分享，定期校验并在状态页标红
+  share_check_minutes: 30      # 每 30 分钟查一批到期的
+  share_check_hours: 6         # 单条链接 6 小时复检一次
   # 分类 -> NanShare「分享 STRM」输出目录名（面板里 strm_folders 的 name，改配置后不用改索引）
   # 当前只保留 8 个分类，每个都对应一个「STRM 生成目录」
   share_folder_map:

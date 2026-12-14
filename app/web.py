@@ -98,7 +98,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:auto;min-width:992px}
+#items table{table-layout:fixed;width:auto;min-width:1120px}
 #items th,#items td{padding:0 8px;height:44px;vertical-align:middle;white-space:nowrap}
 #items th+th,#items td+td{border-left:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 #items th{font-size:11.5px;letter-spacing:.03em}
@@ -111,15 +111,17 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
    而规格反而被截断）。其余列压到内容所需最小宽度。 */
 /* 列宽用固定值、表格不铺满：每列只比内容宽一点，多余空白留在表格右边缘，
    不会夹在「标题」和「年份」之间（百分比方案会把空白按比例放大到标题列）。 */
-#items .c-ttl{width:220px}
-#items .c-year{width:48px}
-#items .c-tmdb{width:58px}
-#items .c-ep{width:98px}
-#items .c-spec{width:204px}
-#items .c-files{width:46px}
-#items .c-size{width:68px}
-#items .c-cat{width:58px}
-#items .c-store{width:88px}
+#items .c-ttl{width:212px}
+#items .c-time{width:90px}
+#items .c-year{width:44px}
+#items .c-tmdb{width:54px}
+#items .c-ep{width:92px}
+#items .c-spec{width:196px}
+#items .c-files{width:42px}
+#items .c-size{width:62px}
+#items .c-cat{width:52px}
+#items .c-store{width:84px}
+#items .c-share{width:88px}
 #items .c-state{width:104px}
 #items .specwrap{font-size:12.5px}
 #items .c-state .mini{margin-left:6px;padding:0 6px;height:20px;line-height:18px;font-size:11px}
@@ -128,20 +130,23 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items .tline .tid{flex:0 0 auto}
 
 /* 窄屏（内嵌面板、手机）：一行折叠成一张卡，不再横向滚动 */
-@media (max-width:1360px){
+@media (max-width:1400px){
   #items table{display:block;min-width:0;width:100%;table-layout:auto}
   #items thead{display:none}
   #items tbody{display:block}
-  #items tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));
+  #items tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
     gap:5px 12px;padding:11px 13px;border-bottom:1px solid var(--line);height:auto}
   #items tbody tr:hover td{background:none}
+  #items td,#items .c-ttl,#items .c-time,#items .c-year,#items .c-tmdb,#items .c-ep,
+  #items .c-spec,#items .c-files,#items .c-size,#items .c-cat,#items .c-store,
+  #items .c-share,#items .c-state{width:auto}
   #items td{display:flex;align-items:center;gap:6px;padding:0;height:auto;border:none;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
   #items td.mono{font-size:12px}
   #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
   #items td.c-ttl{grid-column:1/-1;width:auto;margin-bottom:4px;font-size:14px}
   #items td.c-ttl::before{display:none}
-  #items td.c-spec,#items td.c-ep,#items td.c-store{grid-column:span 2}
+  #items td.c-spec{grid-column:span 2}
   #items .fx{padding:1px 6px 1px 5px;font-size:10.5px;gap:4px}
   #items .fxbox{gap:6px}
   
@@ -161,6 +166,10 @@ td b{font-weight:600}
 .fx.w{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 38%,transparent);
   background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .fx.w::before{background:var(--warn)}
+.fx.b{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 38%,transparent);
+  background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.fx.b::before{background:var(--bad)}
+a.fx{text-decoration:none}
 
 /* 标签 */
 .tag{display:inline-flex;align-items:center;gap:6px;padding:2px 9px 2px 8px;border-radius:999px;
@@ -420,7 +429,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-state">状态</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-time">时间</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-share">分享</th><th class="c-state">状态</th></tr></thead><tbody>'
       +it.map(r=>{
         const canClean = !r.purged && r.has_source
           && (r.state==='archived'||r.state==='finished');
@@ -440,6 +449,15 @@ async function loadItems(){
         // 11 列：季+集合并、本地副本+网盘源文件合并
         const td=(k,cls,html)=>'<td class="'+cls+'" data-k="'+k+'">'+html+'</td>';
         const epTxt=(r.m_season||'')+(r.m_epts||'')||'—';
+        // 分享：115 会因违规取消分享，所以除了「有没有链接」还要看后台校验结果
+        const shareTxt = !r.has_share
+          ? dot(false,'未分享','没有生成分享链接')
+          : (r.share_ok
+              ? '<a class="fx y" href="'+esc(r.share_url)+'" target="_blank" rel="noopener" '
+                +'title="分享有效，点击打开">已分享</a>'
+              : (r.share_gone
+                  ? '<span class="fx b" title="'+esc(r.share_err||'分享已失效')+'">已失效</span>'
+                  : dot(false,'待校验','尚未校验链接有效性')));
         // 状态列：正常完结只显示「已完结」，异常才显示具体原因（悬停看原值）
         const n=String(r.note||'');
         const okNote=!n||/^(message_ended|message_complete|tmdb_status_ended|episodes_complete|no_source)$/.test(n);
@@ -449,6 +467,7 @@ async function loadItems(){
                     : '<span class="fx w" title="'+esc(cn(n))+'">'+esc(shortNote(n))+'</span>');
         return '<tr>'
           +'<td class="c-ttl"><div class="tline"><b title="'+esc(r.title||'')+'">'+esc(r.title||'')+'</b></div></td>'
+          +td('时间','c-time mono',esc(localTime(r.m_time)))
           +td('年份','c-year mono',esc(r.year||'—'))
           +td('TMDB','c-tmdb mono',esc(r.tmdb_id||'—'))
           +td('季集','c-ep mono',esc(epTxt))
@@ -458,6 +477,7 @@ async function loadItems(){
           +td('大小','c-size mono',esc(r.m_size||'—'))
           +td('分类','c-cat',esc(r.category||'—'))
           +td('网盘','c-store','<div class="fxbox">'+prog+'</div>')
+          +td('分享','c-share',shareTxt)
           +td('状态','c-state',stateTxt+act)+'</tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';

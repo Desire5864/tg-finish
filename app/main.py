@@ -100,10 +100,18 @@ def main():
     def periodic():
         scan_every = int(cfg["library"].get("scan_interval", 3600))
         check_every = int(cfg["finish"].get("recheck_hours", 6)) * 3600
-        last_scan = last_check = time.time()
+        share_every = int(cfg["transfer"].get("share_check_minutes", 30)) * 60
+        last_scan = last_check = last_share = time.time()
         while True:
             time.sleep(30)
             now = time.time()
+            # 分享链接巡检：115 会因违规取消分享，每 30 分钟查一批到期的
+            if now - last_share >= share_every:
+                last_share = now
+                try:
+                    pipe.check_shares()
+                except Exception as e:
+                    log.warning("分享巡检失败: %r", e)
             if now - last_scan >= scan_every:
                 last_scan = now
                 try:
