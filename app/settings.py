@@ -74,7 +74,7 @@ DEFAULTS = {
         "require_archived": True,
         # 自动清理：转存成功、过了缓冲期就删源文件（只处理 archived 条目）
         "auto": True,
-        "auto_delay_hours": 0,
+        "auto_delay_minutes": 3,
         "require_complete": True,
         "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
     },

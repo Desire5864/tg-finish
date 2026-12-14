@@ -321,14 +321,14 @@ class Pipeline:
     def auto_cleanup(self):
         """自动清理：只处理「已转存且已过冷静期」的条目，默认关闭。
 
-        冷静期存在的意义：转存刚完成时判断可能有误（比如分类映射错），
-        留一段时间可以在页面上反悔，过期才自动删源文件。
+        缓冲期的意义：转存刚提交时 NanShare 队列可能还在跑，留几分钟再删源文件，
+        避免「分享还没落定、源文件先没了」。默认 3 分钟。
         """
         ccfg = self.cfg["cleanup"]
         if not ccfg.get("auto", False):
             return []
-        hours = int(ccfg.get("auto_delay_hours", 24))
-        rows = self.store.archived_before(hours)
+        minutes = int(ccfg.get("auto_delay_minutes", 3))
+        rows = self.store.archived_before(minutes)
         if not rows:
             return []
         out = []

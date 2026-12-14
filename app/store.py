@@ -151,13 +151,13 @@ class Store:
         self._q("UPDATE items SET %s, updated_at=datetime('now') WHERE tmdb_id=?" % ", ".join(parts),
                 tuple(args) + (tmdb_id,))
 
-    def archived_before(self, hours):
-        """已转存、且转存时间早于 N 小时前的条目（用于自动清理）。"""
+    def archived_before(self, minutes):
+        """已转存、且转存时间早于 N 分钟前的条目（用于自动清理）。"""
         return [dict(r) for r in self._q(
             "SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL "
             "AND archived_at <= datetime('now', ?) "
             "AND (note IS NULL OR (note NOT LIKE '%auto_failed%' AND note NOT LIKE '%no_source%')) "
-            "ORDER BY archived_at", ("-%d hours" % int(hours),))]
+            "ORDER BY archived_at", ("-%d minutes" % int(minutes),))]
 
     def get_item(self, tmdb_id):
         rows = self._q("SELECT * FROM items WHERE tmdb_id=?", (tmdb_id,))
