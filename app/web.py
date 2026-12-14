@@ -28,6 +28,7 @@ PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   --ok:#3fb950;--warn:#d29922;--bad:#f85149;--r:11px;
 }
 @media(prefers-color-scheme:light){:root{
+  color-scheme:light;
   --bg:#f6f7f9;--side:#ffffff;--card:#ffffff;--card2:#fafbfc;--fg:#14171f;--muted:#6b7385;
   --line:#e6e8ee;--line2:#d8dbe4;--acc:#2563eb;--acc2:#1d4ed8;
   --ok:#0f8a3c;--warn:#a16207;--bad:#d1242f;
@@ -61,6 +62,15 @@ main{flex:1;min-width:0;padding:24px 26px 60px}
 .page{display:none}
 .page.on{display:block}
 .head{display:flex;align-items:baseline;gap:10px;margin-bottom:16px;flex-wrap:wrap}
+.filters{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
+.chip{border:1px solid var(--line2);background:var(--card2);color:var(--fg2);
+  border-radius:7px;padding:3px 10px;font-size:12px;line-height:1.6;cursor:pointer;
+  font-family:inherit;transition:background .12s,border-color .12s,color .12s}
+.chip:hover{border-color:color-mix(in srgb,var(--fg) 22%,transparent);color:var(--fg)}
+.chip.on{background:color-mix(in srgb,var(--acc) 14%,transparent);
+  border-color:color-mix(in srgb,var(--acc) 42%,transparent);color:var(--acc);font-weight:500}
+.chip.datein{padding:2px 6px;color:var(--muted)}
+.chip.datein.on{color:var(--acc)}
 .head h1{font-size:16px;font-weight:650;margin:0;letter-spacing:.01em}
 .head .sub{font-size:12px;color:var(--muted)}
 
@@ -263,7 +273,14 @@ a.mono:hover{text-decoration:underline}
     </section>
 
     <section class="page" id="page-items">
-      <div class="head"><h1>完结判定</h1><span class="sub">已判定完结的条目与可执行动作</span></div>
+      <div class="head"><h1>完结判定</h1><span class="sub">已判定完结的条目与可执行动作</span>
+        <div class="filters" id="item-filter">
+          <button class="chip on" data-days="0">全部</button>
+          <button class="chip" data-days="3">最近三天</button>
+          <button class="chip" data-days="7">最近一周</button>
+          <input type="date" id="item-date" class="chip datein" title="按日期筛选">
+        </div>
+      </div>
       <div class="card"><div id="items"></div></div>
     </section>
 
@@ -425,8 +442,14 @@ async function loadRecords(force){
     :'<div class="empty">当天没有转存/再分享记录</div>';
 }
 
+let itemDays = 0, itemDate = '';
+function itemQuery(){
+  if(itemDate) return '?date='+encodeURIComponent(itemDate);
+  if(itemDays) return '?days='+itemDays;
+  return '';
+}
 async function loadItems(){
-  const it=(await j('/api/items')).items||[];
+  const it=(await j('/api/items'+itemQuery())).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
     ?'<table><thead><tr><th class="c-time">时间</th><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-share">分享</th><th class="c-state">状态</th></tr></thead><tbody>'
@@ -485,6 +508,34 @@ async function loadItems(){
     :'<div class="empty">暂无条目</div>';
 }
 
+document.addEventListener('DOMContentLoaded',()=>{
+  const box=document.getElementById('item-filter');
+  const din=document.getElementById('item-date');
+  if(!box||!din) return;
+  box.querySelectorAll('button.chip').forEach(b=>{
+    b.onclick=()=>{
+      itemDays=parseInt(b.dataset.days||'0',10)||0;
+      itemDate='';
+      din.value='';
+      din.classList.remove('on');
+      box.querySelectorAll('button.chip').forEach(x=>x.classList.toggle('on',x===b));
+      loadItems();
+    };
+  });
+  din.onchange=()=>{
+    itemDate=din.value||'';
+    if(itemDate){
+      itemDays=0;
+      box.querySelectorAll('button.chip').forEach(x=>x.classList.remove('on'));
+      din.classList.add('on');
+    }else{
+      const first=box.querySelector('button.chip[data-days="0"]');
+      if(first){first.classList.add('on');}
+    }
+    loadItems();
+  };
+});
+
 async function loadMsgs(){
   const ms=(await j('/api/messages')).messages||[];
   document.getElementById('msgs').innerHTML=ms.length
@@ -527,6 +578,45 @@ async function loadOverview(){
 initial();
 setInterval(()=>{ if((location.hash||'#overview').slice(1)==='overview'||!location.hash) loadOverview(); },15000);
 </script></body></html>"""
+
+
+def _filter_items_by_time(items, days=0, day=""):
+    """按条目的消息时间筛选。
+
+    days=N：最近 N 个自然日（含今天），如 3 = 今天/昨天/前天
+    day=YYYY-MM-DD：指定某一天（按本地时区）
+    时间取的是该片最后一条频道消息的时间（与列表「时间」列一致）。
+    """
+    import datetime as _dt
+
+    def _t(it):
+        raw = str(it.get("m_time") or "")
+        if not raw:
+            return None
+        try:
+            t = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=_dt.timezone.utc)
+        return t
+
+    now = _dt.datetime.now(_dt.timezone.utc)
+    local_today = now.astimezone().date()
+    out = []
+    for it in items:
+        t = _t(it)
+        if t is None:
+            continue
+        if days:
+            start_day = local_today - _dt.timedelta(days=max(0, int(days) - 1))
+            start = _dt.datetime.combine(start_day, _dt.time.min).astimezone()
+            if t >= start:
+                out.append(it)
+        elif day:
+            if t.astimezone().strftime("%Y-%m-%d") == day:
+                out.append(it)
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -599,7 +689,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/stats":
             return self._send(200, self.store.stats())
         if p == "/api/items":
-            return self._send(200, {"items": self.store.list_items()})
+            days = self._int_param(q, "days")
+            day = (q.get("date") or [""])[0].strip()
+            items = self.store.list_items()
+            if days or day:
+                items = _filter_items_by_time(items, days, day)
+            return self._send(200, {"items": items})
         if p == "/api/messages":
             return self._send(200, {"messages": self.store.list_messages()})
         if p == "/api/categories":
