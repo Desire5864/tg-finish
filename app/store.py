@@ -156,7 +156,7 @@ class Store:
         return [dict(r) for r in self._q(
             "SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL "
             "AND archived_at <= datetime('now', ?) "
-            "AND (note IS NULL OR note NOT LIKE '%auto_failed%') "
+            "AND (note IS NULL OR (note NOT LIKE '%auto_failed%' AND note NOT LIKE '%no_source%')) "
             "ORDER BY archived_at", ("-%d hours" % int(hours),))]
 
     def get_item(self, tmdb_id):
@@ -176,8 +176,10 @@ class Store:
                 (kind, tmdb_id, target, detail, result))
 
     def list_actions(self, limit=100):
+        # ts 默认是 CURRENT_TIMESTAMP（UTC），读出来转本地时区
         return [dict(r) for r in self._q(
-            "SELECT * FROM actions ORDER BY id DESC LIMIT ?", (limit,))]
+            "SELECT id, datetime(ts,'localtime') AS ts, kind, tmdb_id, target, detail, result "
+            "FROM actions ORDER BY id DESC LIMIT ?", (limit,))]
 
     def replace_library(self, rows):
         with self._lock:
@@ -211,7 +213,7 @@ class Store:
         # 取每个 tmdb 当天最后一条记录；不能直接 GROUP BY 后选非聚合列
         # （SQLite 会返回组内任意一行的 kind/result/target，和 MAX(id) 那行不保证一致）
         rows = self._q(
-            """SELECT a.id, a.ts, a.kind, a.result, a.target, a.detail, a.tmdb_id,
+            """SELECT a.id, datetime(a.ts,'localtime') AS ts, a.kind, a.result, a.target, a.detail, a.tmdb_id,
                       (SELECT title FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS title,
                       (SELECT category FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS category,
                       (SELECT year FROM messages WHERE tmdb_id=a.tmdb_id ORDER BY id DESC LIMIT 1) AS year

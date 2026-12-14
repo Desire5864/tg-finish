@@ -74,6 +74,8 @@ main{flex:1;min-width:0;padding:24px 26px 60px}
 
 /* 卡片 */
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:14px;overflow:hidden}
+.card>div.bar,.card>#cats,.card>#recs,.card>#items,.card>#msgs,.card>#acts,.card>#acts-mini{overflow-x:auto}
+table{min-width:660px}
 .card>h2{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.07em;
   color:var(--muted);margin:0;padding:13px 16px 11px}
 .card>h2::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--acc);opacity:.85}
@@ -91,6 +93,13 @@ tr:last-child td{border-bottom:none}
 tbody tr:hover td{background:color-mix(in srgb,var(--fg) 3%,transparent)}
 td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consolas,monospace;font-size:11.5px;color:var(--muted)}
 .nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+/* 分类/时间这类短字段不要换行，标题列允许换行 */
+#recs td:nth-child(1),#recs td:nth-child(2),#msgs td:nth-child(1),#msgs td:nth-child(2),
+#items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
+  white-space:nowrap}
+#items td:nth-child(1),#items td:nth-child(3),#items td:nth-child(4),
+#items td:nth-child(5),#items td:nth-child(6){white-space:nowrap}
+#items th:nth-child(2),#items td:nth-child(2){min-width:210px}
 td b{font-weight:600}
 .tid{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
 
@@ -206,11 +215,31 @@ a.mono:hover{text-decoration:underline}
 const CN={watching:'追更中',finished:'已完结',archived:'已转存',cleaned:'已清理',skipped:'已跳过',
   tmdb_status_ended:'TMDB 已完结',episodes_complete:'集数已齐',tmdb_not_ended:'TMDB 仍在更新',
   tmdb_missing:'TMDB 查询失败',not_finished:'未完结',missing_link:'无领取链接',
-  no_share_folder:'未配置分享目录',no_target:'无归档目标',incomplete:'本地集数不全'};
-const cn=s=>CN[s]||s||'';
+  no_share_folder:'未配置分享目录',no_target:'无归档目标',incomplete:'本地集数不全',
+  message_ended:'TG 标完结',message_complete:'TG 标完结',auto_failed:'清理失败',no_source:'本地无源可删',
+  link_error:'换取链接异常',not_archived:'未转存不清理',out_of_prefix:'路径不在白名单',not_media_dir:'目录名不合规'};
+const cn=s=>{
+  if(!s) return '';
+  const t=String(s);
+  if(CN[t]) return CN[t];
+  if(t.startsWith('auto_failed')) return '清理失败';
+  if(t.startsWith('failed:')) return '删除失败';
+  if(t.startsWith('rejected:')) return '已拒绝';
+  return t;
+};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const stateCls=s=>(s==='finished'||s==='archived'||s==='cleaned')?'t-ok':(s==='watching'?'t-warn':'t-bad');
 const TOKEN=new URLSearchParams(location.search).get('token')||'';
+const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完结',planned:'已计划',
+  dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'无源可删'};
+const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
+function localTime(iso){
+  if(!iso) return '';
+  const d=new Date(iso);
+  if(isNaN(d)) return String(iso).slice(5,16).replace('T',' ');
+  const p=n=>String(n).padStart(2,'0');
+  return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
 async function j(u,o){o=o||{};if(TOKEN){u+=(u.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(TOKEN);}
   const r=await fetch(u,o);
   if(!r.ok){const t=await r.text();throw new Error('HTTP '+r.status+' '+t.slice(0,120));}
@@ -311,7 +340,7 @@ async function loadItems(){
           ?'<span class="mono nowrap" title="'+esc(r.local_path)+'">'+esc(r.local_path.split('/').slice(-2).join('/'))+'</span>'
           :'<span class="tag t-bad">无</span>';
         const act=(r.state==='archived'||r.state==='finished')
-          ?'<button class="ghost mini" onclick="doClean('+r.tmdb_id+')">清理源文件</button>':'<span class="sub">—</span>';
+          ?'<button class="ghost mini" title="清理网盘源文件" onclick="doClean('+r.tmdb_id+')">清理</button>':'<span class="sub">—</span>';
         return '<tr><td><span class="tag '+stateCls(r.state)+'">'+esc(cn(r.state))+'</span></td>'
           +'<td><b>'+esc(r.title||'')+'</b> <span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></td>'
           +'<td>'+esc(r.category||'')+'</td><td>'+loc+'</td>'
@@ -324,7 +353,7 @@ async function loadMsgs(){
   const ms=(await j('/api/messages')).messages||[];
   document.getElementById('msgs').innerHTML=ms.length
     ?'<table><thead><tr><th>时间</th><th>分类</th><th>标题</th><th>状态</th><th>链接</th></tr></thead><tbody>'
-      +ms.slice(0,40).map(r=>'<tr><td class="mono">'+esc((r.msg_date||'').slice(5,16).replace('T',' '))+'</td>'
+      +ms.slice(0,40).map(r=>'<tr><td class="mono">'+esc(localTime(r.msg_date))+'</td>'
         +'<td>'+esc(r.category||'')+'</td>'
         +'<td><b>'+esc(r.title||'')+'</b> <span class="tid">'+esc(r.year||'')+'</span></td>'
         +'<td><span class="tag '+(/完结/.test(r.state||'')?'t-ok':'')+'">'+esc(r.state||'—')+'</span></td>'
@@ -338,7 +367,7 @@ function actsTable(list){
     ?'<table><thead><tr><th>时间</th><th>类型</th><th>tmdb</th><th>结果</th><th>详情</th></tr></thead><tbody>'
       +list.map(r=>'<tr><td class="mono">'+esc((r.ts||'').slice(5,19))+'</td>'
         +'<td>'+esc(r.kind)+'</td><td class="mono">'+esc(r.tmdb_id||'')+'</td>'
-        +'<td><span class="tag '+(/^(ok|finished|dry_run|planned|True|deleted)$/.test(r.result||'')?'t-ok':'t-warn')+'">'+esc(r.result)+'</span></td>'
+        +'<td><span class="tag '+(/^(ok|finished|dry_run|planned|True|deleted)$/.test(r.result||'')?'t-ok':'t-warn')+'">'+esc(resultCn(r.result))+'</span></td>'
         +'<td class="mono nowrap" title="'+esc(r.detail||'')+'">'+esc((r.detail||'').slice(0,110))+'</td></tr>').join('')
       +'</tbody></table>'
     :'<div class="empty">暂无动作</div>';

@@ -342,12 +342,18 @@ class Pipeline:
             tid = r["tmdb_id"]
             try:
                 res = self.cleanup_execute([tid])
-                out.append({"tmdb_id": tid, "title": r.get("title"), "results": res.get("results")})
+                results = res.get("results") or []
+                out.append({"tmdb_id": tid, "title": r.get("title"), "results": results})
+                if not results:
+                    # 库里没有对应实体目录（可能还没被 Symedia 整理过来），不算失败，也不反复重试
+                    self.store.touch_item(tid, note="no_source")
+                    log.info("自动清理跳过 tmdb=%s：本地无源目录", tid)
+                    continue
                 log.info("自动清理 tmdb=%s %s", tid, r.get("title"))
-                # 没删成（路径不在白名单/不存在/集数不全）就标记，避免每 30 秒重试刷日志
-                if not any((x.get("result") == "deleted") for x in res.get("results") or []):
+                # 有目录但没删成（白名单/集数不全/删除报错）才标记失败
+                if not any((x.get("result") == "deleted") for x in results):
                     self.store.touch_item(tid, note="auto_failed:" +
-                                          ",".join(str(x.get("result")) for x in res.get("results") or [])[:80])
+                                          ",".join(str(x.get("result")) for x in results)[:80])
             except Exception as e:
                 log.warning("自动清理失败 tmdb=%s: %r", tid, e)
                 self.store.touch_item(tid, note="auto_failed:" + str(e)[:80])
