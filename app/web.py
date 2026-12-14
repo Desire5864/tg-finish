@@ -450,14 +450,17 @@ async function loadItems(){
         const td=(k,cls,html)=>'<td class="'+cls+'" data-k="'+k+'">'+html+'</td>';
         const epTxt=(r.m_season||'')+(r.m_epts||'')||'—';
         // 分享：115 会因违规取消分享，所以除了「有没有链接」还要看后台校验结果
-        const shareTxt = !r.has_share
-          ? dot(false,'未分享','没有生成分享链接')
-          : (r.share_ok
+        // 分享列 = 转存再分享这件事的状态：动作是否成功 → 生成的链接是否还有效
+        const shareTxt = r.has_share
+          ? (r.share_ok
               ? '<a class="fx y" href="'+esc(r.share_url)+'" target="_blank" rel="noopener" '
-                +'title="分享有效，点击打开">已分享</a>'
+                +'title="转存再分享成功，链接有效，点击打开">已分享</a>'
               : (r.share_gone
                   ? '<span class="fx b" title="'+esc(r.share_err||'分享已失效')+'">已失效</span>'
-                  : dot(false,'待校验','尚未校验链接有效性')));
+                  : dot(false,'待校验','已转存再分享，链接尚未校验')))
+          : (r.share_failed
+              ? '<span class="fx w" title="'+esc(r.rs_detail||'转存再分享未成功')+'">分享失败</span>'
+              : dot(false,'未分享','还没走到转存再分享'));
         // 状态列：正常完结只显示「已完结」，异常才显示具体原因（悬停看原值）
         const n=String(r.note||'');
         const okNote=!n||/^(message_ended|message_complete|tmdb_status_ended|episodes_complete|no_source)$/.test(n);

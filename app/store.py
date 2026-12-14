@@ -220,6 +220,10 @@ class Store:
                  (SELECT COUNT(*) FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id) AS lib_n,
                  (SELECT lc.path FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id
                     ORDER BY lc.is_hot DESC LIMIT 1) AS lib_path,
+                 (SELECT a.result FROM actions a WHERE a.tmdb_id=i.tmdb_id
+                    AND a.kind IN ('reshare','transfer') ORDER BY a.id DESC LIMIT 1) AS rs_result,
+                 (SELECT a.detail FROM actions a WHERE a.tmdb_id=i.tmdb_id
+                    AND a.kind IN ('reshare','transfer') ORDER BY a.id DESC LIMIT 1) AS rs_detail,
                  (SELECT m.season || '|' || IFNULL(m.episode,'') || '|' || IFNULL(m.episode_end,'')
                          || '|' || IFNULL(m.state,'') || '|' || IFNULL(m.spec,'')
                          || '|' || IFNULL(m.size_text,'') || '|' || IFNULL(m.files,'')
@@ -262,6 +266,11 @@ class Store:
             d["share_gone"] = st == "gone"
             d["share_wait"] = d["has_share"] and st not in ("ok", "gone")
             d["share_err"] = d.get("share_detail") or ""
+            # 转存再分享这个动作本身的状态：最近一次 reshare/transfer 是否成功
+            rs = str(d.get("rs_result") or "")
+            d["share_failed"] = (not d["has_share"]) and rs not in ("", "True", "true", "ok")
+            d["rs_detail"] = d.get("rs_detail") or ""
+            d["share_done"] = d["has_share"]
             # 本地副本路径不再展示：/Emby 是 CD2 挂载的网盘目录，不是本地磁盘；
             # 本地 strm 由 CD2 通知 Symedia 同步删除。has_source 仅供按钮判断。
             d["src_path"] = d.get("lib_path") or d.get("local_path") or ""
