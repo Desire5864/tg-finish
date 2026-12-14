@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS messages(
   tmdb_id INTEGER,
   season INTEGER,
   episode INTEGER,
+  episode_end INTEGER,
   state TEXT,
   spec TEXT,
   size_text TEXT,
@@ -86,7 +87,7 @@ class Store:
             pass
         self._conn.executescript(SCHEMA)
         # 轻量迁移：老库补列
-        for col in ("bot_ref", "channel_bot"):
+        for col in ("bot_ref", "channel_bot", "episode_end"):
             try:
                 self._conn.execute("ALTER TABLE messages ADD COLUMN %s TEXT" % col)
             except sqlite3.OperationalError:
@@ -103,14 +104,15 @@ class Store:
     def upsert_message(self, m):
         self._q(
             """INSERT INTO messages(channel_id,msg_id,msg_date,category,title,year,tmdb_id,
-               season,episode,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               season,episode,episode_end,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(channel_id,msg_id) DO UPDATE SET
                  state=excluded.state, link=excluded.link, password=excluded.password,
                  bot_ref=excluded.bot_ref, channel_bot=excluded.channel_bot,
                  spec=excluded.spec, size_text=excluded.size_text""",
             (m["channel_id"], m["msg_id"], m.get("msg_date"), m.get("category"), m.get("title"),
-             m.get("year"), m.get("tmdb_id"), m.get("season"), m.get("episode"), m.get("state"),
+             m.get("year"), m.get("tmdb_id"), m.get("season"), m.get("episode"),
+             m.get("episode_end"), m.get("state"),
              m.get("spec"), m.get("size_text"), m.get("score"), m.get("link"), m.get("password"),
              m.get("bot_ref"), m.get("channel_bot"), m.get("raw")),
         )

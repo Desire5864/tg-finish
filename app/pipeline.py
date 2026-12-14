@@ -83,6 +83,15 @@ class Pipeline:
     def _judge_locked(self, tmdb_id, trigger, msg):
         cfg_f = self.cfg["finish"]
         item = self.store.get_item(tmdb_id) or {}
+        # 定时/手动判定没有 msg 时，用库里最近一条完结消息补上
+        # （否则拿不到「消息标完结」和「完结集数」，会一直判 tmdb_not_ended）
+        if not msg:
+            row = self.store.latest_finished_message(tmdb_id)
+            if row:
+                msg = {"state": row.get("state"), "episode_end": row.get("episode_end"),
+                       "link": row.get("link"), "password": row.get("password"),
+                       "bot_ref": row.get("bot_ref") or None,
+                       "channel_bot": row.get("channel_bot") or ""}
         lib = self.store.find_library(tmdb_id)
         local_path, local_hot, local_eps = None, 0, None
         if lib:
@@ -98,7 +107,10 @@ class Pipeline:
         except Exception as e:
             log.warning("TMDB 查询失败 tmdb=%s: %r", tmdb_id, e)
 
-        finished, reason, evidence = self.tmdb.judge_finished(info, local_eps, cfg_f)
+        msg_ended = bool((msg or {}).get("state") and "完结" in str((msg or {}).get("state")))
+        msg_eps = (msg or {}).get("episode_end")
+        finished, reason, evidence = self.tmdb.judge_finished(
+            info, local_eps, cfg_f, msg_ended=msg_ended, msg_episodes=msg_eps)
         evidence.update({"trigger": trigger, "local_path": local_path,
                          "local_hot": bool(local_hot), "local_episodes": local_eps})
 
@@ -159,7 +171,8 @@ class Pipeline:
             if row:
                 msg = {"link": row.get("link"), "password": row.get("password"),
                        "bot_ref": row.get("bot_ref") or None,
-                       "channel_bot": row.get("channel_bot") or ""}
+                       "channel_bot": row.get("channel_bot") or "",
+                       "state": row.get("state"), "episode_end": row.get("episode_end")}
         link = (msg or {}).get("link")
         pw = (msg or {}).get("password")
         # 完结包常见：按钮指向配套 bot，需要用 TG 账号换链接（会消耗 bot 次数，带缓存）

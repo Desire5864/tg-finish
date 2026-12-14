@@ -69,15 +69,28 @@ class TMDB:
             "raw_status": d.get("status"),
         }
 
-    def judge_finished(self, info, local_episodes=None, cfg=None):
-        """返回 (是否完结, 原因, 证据)。完结=终止状态 或 集数已齐。"""
+    def judge_finished(self, info, local_episodes=None, cfg=None,
+                       msg_ended=False, msg_episodes=None):
+        """返回 (是否完结, 原因, 证据)。
+
+        完结条件（满足任一）：
+          1. 频道消息标了完结，且消息的完结集数与 TMDB 集数一致（TMDB 状态常滞后）
+          2. TMDB 状态是 Ended/Canceled
+          3. 本地集数已齐
+        """
         cfg = cfg or {}
         if not info:
             return False, "tmdb_missing", {}
         status = info.get("status") or ""
         total = int(info.get("number_of_episodes") or 0)
         ended = status in ENDED_STATES or info.get("in_production") is False
-        evidence = {"status": status, "tmdb_episodes": total, "local_episodes": local_episodes}
+        evidence = {"status": status, "tmdb_episodes": total, "local_episodes": local_episodes,
+                    "msg_ended": bool(msg_ended), "msg_episodes": msg_episodes}
+
+        # 消息说完结 + 集数对得上 -> 认完结（TMDB 的 status 往往要滞后几天才更新）
+        if cfg.get("trust_message_state", True) and msg_ended and msg_episodes and total \
+                and msg_episodes >= total:
+            return True, "message_complete", evidence
 
         if cfg.get("require_tmdb_ended", True) and not ended:
             if not (cfg.get("allow_episode_complete", True) and local_episodes and total

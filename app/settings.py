@@ -55,6 +55,7 @@ DEFAULTS = {
         "require_keyword": True,      # 消息必须带“完结”
         "require_tmdb_ended": True,   # TMDB 状态必须 Ended/Canceled
         "allow_episode_complete": True,  # 或 TMDB 集数与本地一致
+        "trust_message_state": True,     # 消息标完结且集数一致即认完结（TMDB 状态常滞后）
         "recheck_hours": 6,
     },
     "transfer": {

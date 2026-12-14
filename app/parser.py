@@ -64,6 +64,8 @@ def _parse_gimy(lines, out):
             out["season"] = int(me.group("season"))
             if me.group("ep"):
                 out["episode"] = int(me.group("ep"))
+            if me.group("ep2"):          # S01E01-E12 的 12
+                out["episode_end"] = int(me.group("ep2"))
             if "完结" in s:
                 out["state"] = "完结"
             continue
@@ -106,7 +108,8 @@ def parse(text):
         return None
     out = {"category": None, "title": None, "year": None, "tmdb_id": None,
            "season": None, "episode": None, "state": None, "spec": None,
-           "size_text": None, "score": None, "genres": [], "raw": text[:2000]}
+           "size_text": None, "score": None, "genres": [], "episode_end": None,
+           "raw": text[:2000]}
 
     lines = [l.strip() for l in text.splitlines() if l.strip()]
     if not lines:
