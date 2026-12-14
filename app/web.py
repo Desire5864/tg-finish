@@ -144,7 +144,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
   #items td.mono{font-size:12px}
   #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
-  #items td.c-ttl{grid-column:1/-1;width:auto;margin-bottom:4px;font-size:14px}
+  #items td.c-ttl{grid-column:1/-1;width:auto;order:-1;margin-bottom:4px;font-size:14px}
   #items td.c-ttl::before{display:none}
   #items td.c-spec{grid-column:span 2}
   #items .fx{padding:1px 6px 1px 5px;font-size:10.5px;gap:4px}
@@ -429,7 +429,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-time">时间</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-share">分享</th><th class="c-state">状态</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-time">时间</th><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-share">分享</th><th class="c-state">状态</th></tr></thead><tbody>'
       +it.map(r=>{
         const canClean = !r.purged && r.has_source
           && (r.state==='archived'||r.state==='finished');
@@ -466,8 +466,8 @@ async function loadItems(){
           : (okNote ? '<span class="fx y">已完结</span>'
                     : '<span class="fx w" title="'+esc(cn(n))+'">'+esc(shortNote(n))+'</span>');
         return '<tr>'
-          +'<td class="c-ttl"><div class="tline"><b title="'+esc(r.title||'')+'">'+esc(r.title||'')+'</b></div></td>'
           +td('时间','c-time mono',esc(localTime(r.m_time)))
+          +'<td class="c-ttl"><div class="tline"><b title="'+esc(r.title||'')+'">'+esc(r.title||'')+'</b></div></td>'
           +td('年份','c-year mono',esc(r.year||'—'))
           +td('TMDB','c-tmdb mono',esc(r.tmdb_id||'—'))
           +td('季集','c-ep mono',esc(epTxt))
