@@ -18,6 +18,8 @@ services:
       - /vol1/1000/CloudNAS:/CloudNAS
       # Symedia 整理出的 strm 根，删实体时连带删对应的 strm
       - /vol1/1000/media:/media
+      # Emby 实际读取的 strm 根（只读）：用于校验「该剧在 Emby 里的集数是否真实存在」
+      - /vol1/1000/movie_strm/share_strm:/strm:ro
       # NanShare 配置只读：用于 seed TG session（若未自行登录）
       - /vol1/1000/docker/nanshare/config:/seed:ro
     logging:

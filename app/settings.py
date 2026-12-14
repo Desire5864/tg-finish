@@ -30,6 +30,11 @@ DEFAULTS = {
     },
     "library": {
         "root": "/CloudNAS/CloudDrive/115open/Emby",
+        # Emby：按 TMDB id 查该剧实际集数（判断「集数是否齐」比数目录文件准）
+        "url": "http://192.168.3.36:8096",
+        "timeout": 8,
+        # Emby 容器内路径前缀 -> 本容器路径前缀
+        "strm_map": [["/movie_strm/share_strm", "/strm"]],
         "hot_dir": "正在热更",
         "scan_interval": 3600,
         "category_map": {

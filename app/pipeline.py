@@ -20,6 +20,9 @@ class Pipeline:
         self.notifier = notifier
         self.link_resolver = link_resolver
         self._lock = threading.Lock()
+        # Emby 作为「本地实际有多少集」的权威来源（按 TMDB id 匹配，含文件存在性校验）
+        from .emby import EmbyClient
+        self.emby = EmbyClient(cfg.get("library") or {})
 
     # ---------- 消息入口 ----------
     def handle_message(self, rec, skip_judge=False):
@@ -135,6 +138,11 @@ class Pipeline:
             local_hot = int(top[0]["is_hot"])
             cnt = library.count_episodes(local_path)
             local_eps = cnt["episodes"]
+        # Emby 里该剧实际有多少集（含文件校验）比目录文件数准：
+        # 一部剧的两季可能分散在不同 strm 目录，数单个目录会得出「集数不全」的错判
+        emby = self.emby.episode_stat(tmdb_id, (item or {}).get("title") or "")
+        if emby and emby.get("valid"):
+            local_eps = emby["valid"]
 
         info = None
         try:
@@ -407,7 +415,11 @@ class Pipeline:
             # 未转存的（finished）仍要求集数齐全，避免把不完整的当完整的删。
             archived = item.get("state") in ("archived", "cleaned")
             if require_complete and lib and not archived:
-                cnt = library.count_episodes(lib[0]["path"])["episodes"]
+                es = self.emby.episode_stat(tid, item.get("title") or "")
+                if es and es.get("valid"):
+                    cnt = es["valid"]
+                else:
+                    cnt = library.count_episodes(lib[0]["path"])["episodes"]
                 total = 0
                 try:
                     total = int((self.tmdb.tv(tid) or {}).get("number_of_episodes") or 0)

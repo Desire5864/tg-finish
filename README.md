@@ -273,6 +273,16 @@ config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `
 
 **记录**：状态页「转存记录（按天查询）」，选日期看当天每部片的分类、标题、落点目录、结果。
 
+**集数以 Emby 为准**：`app/emby.py` 按 TMDB id 找到该剧的 Series，取
+`/emby/Shows/{id}/Episodes`，并用 Path 映射（`library.strm_map`：
+`/movie_strm/share_strm` → 容器内 `/strm`）确认文件真实存在，得到「实际有多少集」。
+
+数本地目录文件会漏：一部剧的两季常分散在不同 strm 目录（如 S01 在 `国产剧1`、
+S02 在另一个目录），单看一个目录会得出「集数不全」的错误结论——
+《飞常日志》就因此被误判过（实际 Emby 20/20，目录只有 10）。
+
+服务端点与密钥放 `secret.env` 的 `EMBY_URL` / `EMBY_KEY`；查不到时自动退回目录计数。
+
 **完结集数**：解析消息里的 `S01E01-E12` 取出 `episode_end=12`，与 TMDB 总集数比较。
 判定以 TG 频道的完结标记为准（`message_ended`），TMDB 状态只作证据记录。
 TMDB 的 status 常滞后几天（剧已播完仍显示 Returning Series），集数也常把多季合并，
