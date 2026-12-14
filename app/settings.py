@@ -80,7 +80,7 @@ DEFAULTS = {
         # fuse=挂载点 shutil.rmtree（永久删除，慎用）
         "backend": "cd2",
         "cd2_path_prefix": "/CloudNAS/CloudDrive",
-        "strm_roots": ["/media"],   # Symedia 整理出的 strm 根，删实体时连带删
+        "strm_roots": ["/media"],   # 仅用于清理计划提示 SA 同步删除的目录，本程序不删
     },
     "notify": {
         "enabled": False,

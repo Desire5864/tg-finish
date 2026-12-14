@@ -214,8 +214,9 @@ class Store:
             d["m_size"] = raw[5]
             d["m_files"] = raw[6]
             d["has_source"] = int(d.get("lib_n") or 0) > 0
-            # 本地路径：优先库索引（items.local_path 曾长期没写入），已清理的视为已删除
-            d["local_show"] = "" if d["purged"] else (d.get("local_path") or d.get("lib_path") or "")
+            # 本地副本路径不再展示：/Emby 是 CD2 挂载的网盘目录，不是本地磁盘；
+            # 本地 strm 由 CD2 通知 Symedia 同步删除。has_source 仅供按钮判断。
+            d["src_path"] = d.get("lib_path") or d.get("local_path") or ""
             out.append(d)
         return out
 

@@ -92,7 +92,7 @@
 | 概览 | KPI（消息/条目/本地库/已完结）+ 最近动作（已过滤库扫描等噪声） |
 | 分类与映射 | 单栏勾选，行内显示 STRM 生成目录与本地归档；未配置禁勾 |
 | 转存记录 | 按天查询当天完成的转存再分享 |
-| 完结判定 | 13 列：标题 / 年份 / TMDB / 季 / 集 / 规格 / 文件 / 大小 / 分类 / 本地副本 / 判定原因 / 网盘源文件 / 操作 |
+| 完结判定 | 11 列：标题 / 年份 / TMDB / 季集 / 规格 / 文件 / 大小 / 分类 / 网盘源文件 / 状态 / 操作。状态列正常只显示「已完结」，异常才显示具体原因 |
 | 消息 | 频道最近抓取 |
 | 动作日志 | 判定/转存/清理全量记录 |
 
@@ -124,7 +124,7 @@ extra_hosts:
 volumes:
   - ./data:/data                # 配置、SQLite、session、链接缓存
   - /path/to/CloudNAS:/CloudNAS # CD2 挂载的 115 目录（清理/归档需要）
-  - /path/to/media:/media       # Symedia 的 strm 根（清理时连带删）
+  - /path/to/media:/media       # Symedia 的 strm 根（仅用于提示；同步删除由 SA 做）
 ```
 
 改了代码后：`docker build -t tg-finish:1.0.0 . && docker compose up -d --force-recreate`。
@@ -235,31 +235,33 @@ cleanup:
 
 ## 9. 清理源文件与记录
 
-**清理**：默认自动。转存成功、过 1 小时缓冲期后，`archived` 状态的条目会被自动删除源文件
-（连带 Symedia 的 strm）。状态页「完结判定」里仍保留「清理源文件」按钮可手动立即删。
+**清理**：默认自动。转存成功、过 3 分钟缓冲期后，`archived` 状态的条目会被自动删除网盘源文件。
+状态页「完结判定」里仍保留「清理」按钮可手动立即删。
 
 ```yaml
 cleanup:
-  auto: true              # 关掉就只留手动按钮
-  auto_delay_hours: 1     # 缓冲期：转存刚完成时留时间反悔
-  require_archived: true  # 只删已转存的，未转存的一律不碰
+  auto: true                 # 关掉就只留手动按钮
+  auto_delay_minutes: 3      # 缓冲期：给 NanShare 转存队列留余量
+  require_archived: true     # 只删已转存的，未转存的一律不碰
+  backend: cd2               # CD2 gRPC DeleteFile → 115 回收站，可恢复
 ```
 
 自动删除失败（路径不在白名单、目录不存在、集数不全）会写 `auto_failed` 标记并停止重试，
 不会每 30 秒刷一次日志。
 
-- 删除走 CD2 挂载点（`shutil.rmtree`），等价于删除 115 网盘文件，删完网盘空间立即释放
-- **连带删除 Symedia 整理出的 strm**：按相对路径映射到 `cleanup.strm_roots`（当前 `/media`），
-  删实体时同步删 `strm_roots/<相对路径>`，避免 Emby 里留下死链
-- 实测：`一支叫西班牙的球队：世界冠军 (2026) {tmdb-345397}` → 实体 17.61GB（4 文件）+
-  `/media/纪录片/纪录片剧集/...` 4 个 strm，一次删净，条目状态变 `已清理`
+- 删除走 CD2 gRPC `DeleteFile`，115 侧进回收站（`DeleteFilePermanently` 仅阿里云盘支持，
+  对 115 不适用），删完网盘空间释放且可恢复
+- **本地 strm 不归本程序删**：CD2 已配置「通知 Symedia」，删除源文件后 SA 侧同步移除对应
+  strm 目录。`cleanup.strm_roots` 只在清理计划里提示会同步删哪些目录，程序不执行删除
+- 实测：`不为人知的故事 (2026) {tmdb-292044}` 21 集 95.79GB → 转存再分享成功 → 3 分钟后删除源文件，
+  条目状态变 `cleaned`
 
 **删除走哪条路**：`cleanup.backend`
 
 | 值 | 行为 |
 |---|---|
-| `fuse`（当前，已实测） | 在 CD2 挂载点 `shutil.rmtree`，CD2 同步删 115 文件 |
-| `cd2`（当前默认） | 走 CD2 gRPC `DeleteFile(path)`，删除失败自动回退挂载删除 |
+| `cd2`（默认） | CD2 gRPC `DeleteFile(path)` → 115 回收站，可恢复；失败或未就绪时**保留源文件并记 `failed`**，不回退 |
+| `fuse` | 挂载点 `shutil.rmtree`，POSIX unlink，**永久删除**，仅调试用 |
 
 CD2 gRPC 已实测：`GetSystemInfo` 免认证可用（返回 `version=1, user=zhan***.com`）；
 `DeleteFile(FileRequest{path})` 需要 `authorization: Bearer <token>`，无 token 返回 `UNAUTHENTICATED`。
@@ -271,11 +273,11 @@ config 里 `cleanup.backend: cd2`，重启即可；`cd2_path_prefix` 负责把 `
 **记录**：状态页「转存记录（按天查询）」，选日期看当天每部片的分类、标题、落点目录、结果。
 
 **完结集数**：解析消息里的 `S01E01-E12` 取出 `episode_end=12`，与 TMDB 总集数比较。
-TMDB 的 status 常滞后几天（剧已播完仍显示 Returning Series），所以加了这个兜底：
-两边集数一致就认完结，不必等 TMDB 改状态。若 TMDB 集数大于消息完结集数（如多季合并），
-仍判未完结，不会误删。
+判定以 TG 频道的完结标记为准（`message_ended`），TMDB 状态只作证据记录。
+TMDB 的 status 常滞后几天（剧已播完仍显示 Returning Series），集数也常把多季合并，
+不再作为前置条件。
 
-**监控起始时间**：`tg.start_from: "2026-12-13T16:30:00+08:00"`，早于该时间的消息直接跳过
+**监控起始时间**：`tg.start_from: "2026-12-14T08:00:00+08:00"`，早于该时间的消息直接跳过
 （不入库、不判定、不领取），避免把频道历史全部重跑一遍。留空则不限。
 
 ## 10. 安全边界

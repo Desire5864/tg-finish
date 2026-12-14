@@ -108,7 +108,7 @@ cleanup:
   # 删除通道：cd2=CD2 gRPC DeleteFile（115 侧进回收站，可恢复）| fuse=挂载 shutil.rmtree（永久，慎用）
   backend: cd2
   cd2_path_prefix: /CloudNAS/CloudDrive   # 挂载路径 -> CD2 视角路径 的前缀
-  strm_roots: [/media]    # Symedia 整理出的 strm 根，删实体时连带删
+  strm_roots: [/media]    # 仅用于清理计划里提示 SA 会同步删的目录，本程序不删
 
 notify:
   enabled: false

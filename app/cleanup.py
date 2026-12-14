@@ -71,7 +71,10 @@ class Cleaner:
         return True, "ok"
 
     def strm_targets(self, media_path):
-        """实体目录 -> 对应的 strm 目录（按相对 allow_prefix 的路径映射到 strm_roots）。"""
+        """实体目录 -> 对应的 strm 目录，仅用于清理计划里「SA 会同步删除」的提示。
+
+        实际删除由 CD2 通知 Symedia 完成，这里不执行任何删除。
+        """
         if not self.prefix_ok:
             return []
         rel = os.path.relpath(os.path.realpath(media_path), self.prefix)
@@ -136,12 +139,9 @@ class Cleaner:
                 else:
                     shutil.rmtree(item["path"])
                     removed = ["entity"]
-                for sp in item.get("strm_paths") or []:
-                    try:
-                        shutil.rmtree(sp)
-                        removed.append("strm:" + sp)
-                    except OSError as e:
-                        removed.append("strm_failed:" + str(e)[:60])
+                # strm 不在这里删：CD2 删除源文件后会通知 Symedia，
+                # SA 侧同步移除对应 strm 目录。自己再 rmtree 属重复动作，
+                # 且按路径映射猜出来的 strm 目录可能与 SA 实际结构不一致。
                 out.append(dict(item, result="deleted", removed=removed))
                 log.info("已删除 %s (%s) 连带 %s", item["path"], item["size"], removed)
             except OSError as e:

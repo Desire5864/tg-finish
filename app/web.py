@@ -98,26 +98,26 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:100%;min-width:1120px}
+#items table{table-layout:fixed;width:100%;min-width:1000px}
 #items th,#items td{padding:0 10px;height:44px;vertical-align:middle;white-space:nowrap}
-#items th{font-size:11px;letter-spacing:.03em}
-#items td{color:var(--fg2)}
+#items th{font-size:11.5px;letter-spacing:.03em}
+#items td{color:var(--fg2);font-size:13px}
+#items td.mono{font-size:12.5px}
+#items .fx{font-size:11.5px}
 #items td.c-ttl{overflow:hidden;color:var(--fg)}
 #items .specwrap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px}
-/* 列宽：标题吃剩余宽度，其余按内容定宽 */
-#items .c-ttl{width:auto;min-width:168px}
+/* 列宽：标题吃剩余宽度，其余按内容定宽（11 列） */
+#items .c-ttl{width:auto;min-width:158px}
 #items .c-year{width:52px}
 #items .c-tmdb{width:64px}
-#items .c-season{width:50px}
-#items .c-epts{width:80px}
-#items .c-spec{width:168px}
-#items .c-files{width:56px}
-#items .c-size{width:74px}
-#items .c-cat{width:64px}
-#items .c-loc{width:82px}
-#items .c-note{width:100px}
-#items .c-src{width:86px}
-#items .c-act{width:50px}
+#items .c-ep{width:112px}
+#items .c-spec{width:158px}
+#items .c-files{width:54px}
+#items .c-size{width:72px}
+#items .c-cat{width:62px}
+#items .c-store{width:112px}
+#items .c-state{width:92px}
+#items .c-act{width:46px}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
@@ -131,12 +131,15 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
     gap:5px 12px;padding:11px 13px;border-bottom:1px solid var(--line);height:auto}
   #items tbody tr:hover td{background:none}
   #items td{display:flex;align-items:center;gap:6px;padding:0;height:auto;border:none;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+  #items td.mono{font-size:12px}
   #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
-  #items td.c-ttl{grid-column:1/-1;margin-bottom:3px;font-size:13.5px}
+  #items td.c-ttl{grid-column:1/-1;margin-bottom:4px;font-size:14px}
   #items td.c-ttl::before,#items td.c-act::before{display:none}
-  #items td.c-note,#items td.c-spec{grid-column:span 2}
-  #items td.hide-sm{display:none}
+  #items td.c-spec,#items td.c-ep,#items td.c-store{grid-column:span 2}
+  #items .fx{padding:1px 6px 1px 5px;font-size:10.5px;gap:4px}
+  #items .fxbox{gap:6px}
+  
   #items td.c-act:empty{display:none}
   #items .fxbox{min-width:0}
 }
@@ -151,6 +154,9 @@ td b{font-weight:600}
   background:color-mix(in srgb,var(--ok) 9%,transparent);font-weight:500}
 .fx.y::before{background:var(--ok);box-shadow:0 0 0 2px color-mix(in srgb,var(--ok) 22%,transparent)}
 .fx.n::before{background:transparent;box-shadow:inset 0 0 0 1px currentColor;opacity:.55}
+.fx.w{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 38%,transparent);
+  background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.fx.w::before{background:var(--warn)}
 
 /* 标签 */
 .tag{display:inline-flex;align-items:center;gap:6px;padding:2px 9px 2px 8px;border-radius:999px;
@@ -284,6 +290,13 @@ const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完�
   link_error:'换取链接异常',no_share_folder:'未配分享目录',missing_link:'无领取链接',
   no_target:'无归档目标',no_share_folder:'未配分享目录'};
 const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
+/* 状态列用的短文案：正常完结叫「已完结」，其余给最短的异常词 */
+const SHORT={incomplete:'集数不全',no_source:'无源',tmdb_missing:'TMDB 失败',
+  tmdb_not_ended:'TMDB 更新中',not_finished:'未完结',tmdb_status_ended:'已完结',
+  episodes_complete:'已完结',link_error:'取链失败',no_share_folder:'未配目录',
+  missing_link:'无领取链接',no_target:'无归档目标',out_of_prefix:'路径越界',
+  not_archived:'未转存',auto_failed:'清理失败'};
+const shortNote=n=>SHORT[String(n??'')]||cn(n);
 /* 动作类型中文化 */
 const KIND={reshare:'转存再分享',transfer:'转存',transfer_plan:'转存计划',judge:'完结判定',
   judge_skip:'判定跳过',cleanup:'清理源文件',library_scan:'库扫描',category_skip:'分类跳过',
@@ -403,13 +416,8 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-season">季</th><th class="c-epts">集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-loc">本地副本</th><th class="c-note">判定原因</th><th class="c-src">网盘源文件</th><th class="c-act">操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-state">状态</th><th class="c-act">操作</th></tr></thead><tbody>'
       +it.map(r=>{
-        const locTag = r.purged
-          ? '<span class="fx n" title="源文件已删除">已删除</span>'
-          : (r.local_show
-              ? '<span class="fx y" title="'+esc(r.local_show)+'">有副本</span>'
-              : '<span class="fx n" title="本地媒体库里没有该片目录">无副本</span>');
         const canClean = !r.purged && r.has_source
           && (r.state==='archived'||r.state==='finished');
         const act = canClean
@@ -418,30 +426,35 @@ async function loadItems(){
         const dot=(on,txt,tip)=>{
           return '<span class="fx '+(on?'y':'n')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
         };
-        const purgeTxt = r.purged ? dot(true,'网盘已清')
-          : (r.incomplete ? dot(false,'集数不全','本地集数少于 TMDB，暂不自动删除')
+        const purgeTxt = r.purged ? dot(true,'已清除')
           : (r.no_source ? dot(false,'无源文件','网盘上没有对应实体目录')
-                         : dot(false,'未清除')));
+                         : dot(false,'未清除','源文件仍在网盘上'));
         // 只保留「网盘清理」这一个维度：转存与分享是同一次动作的结果，列出来冗余
         const prog = r.purged
           ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清除</span>'
           : purgeTxt;
-        // 13 列：与表头一一对应（此前残留了重复的 年份/TMDB/分类 三个 td，会挤宽表格）
+        // 11 列：季+集合并、本地副本+网盘源文件合并
         const td=(k,cls,html)=>'<td class="'+cls+'" data-k="'+k+'">'+html+'</td>';
+        const epTxt=(r.m_season||'')+(r.m_epts||'')||'—';
+        // 状态列：正常完结只显示「已完结」，异常才显示具体原因（悬停看原值）
+        const n=String(r.note||'');
+        const okNote=!n||/^(message_ended|message_complete|tmdb_status_ended|episodes_complete|no_source)$/.test(n);
+        const stateTxt = r.state==='watching'
+          ? dot(false,'追更中')
+          : (okNote ? '<span class="fx y">已完结</span>'
+                    : '<span class="fx w" title="'+esc(cn(n))+'">'+esc(shortNote(n))+'</span>');
         return '<tr>'
           +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b></div></td>'
           +td('年份','c-year mono',esc(r.year||'—'))
           +td('TMDB','c-tmdb mono',esc(r.tmdb_id||'—'))
-          +td('季','c-season mono',esc(r.m_season||'—'))
-          +td('集','c-epts mono',esc(r.m_epts||'—'))
+          +td('季集','c-ep mono',esc(epTxt))
           +td('规格','c-spec','<div class="specwrap" title="'+esc(r.m_spec||'')+'">'
                +esc(r.m_spec||'—')+'</div>')
           +td('文件','c-files mono',esc(r.m_files?r.m_files+' 个':'—'))
           +td('大小','c-size mono',esc(r.m_size||'—'))
           +td('分类','c-cat',esc(r.category||'—'))
-          +td('本地','c-loc'+(r.purged?' hide-sm':''),'<div class="fxbox">'+locTag+'</div>')
-          +td('原因','c-note dim',esc(cn(r.note)||'—'))
-          +td('网盘','c-src','<div class="fxbox">'+prog+'</div>')
+          +td('网盘','c-store','<div class="fxbox">'+prog+'</div>')
+          +td('状态','c-state',stateTxt)
           +'<td class="c-act">'+act+'</td></tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';
