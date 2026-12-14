@@ -298,9 +298,12 @@ class Pipeline:
     def rescan_library(self):
         root = self.cfg["library"]["root"]
         rows = library.scan(root, self.cfg["library"].get("hot_dir", "正在热更"))
+        before = self.store._q("SELECT COUNT(*) FROM library_cache")[0][0]
         self.store.replace_library(rows)
-        self.store.log_action("library_scan", detail="%d 个条目" % len(rows))
-        log.info("本地库扫描完成：%d 条", len(rows))
+        # 条目数没变就不写动作记录，避免每次重启/定时扫描把日志刷满
+        if len(rows) != before:
+            self.store.log_action("library_scan", detail="%d -> %d 个条目" % (before, len(rows)))
+        log.info("本地库扫描完成：%d 条（上次 %d）", len(rows), before)
         return len(rows)
 
     # ---------- 主动完结巡检 ----------

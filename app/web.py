@@ -231,8 +231,28 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const stateCls=s=>(s==='finished'||s==='archived'||s==='cleaned')?'t-ok':(s==='watching'?'t-warn':'t-bad');
 const TOKEN=new URLSearchParams(location.search).get('token')||'';
 const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完结',planned:'已计划',
-  dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'无源可删'};
+  dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'无源可删',
+  link_error:'换取链接异常',no_share_folder:'未配分享目录',missing_link:'无领取链接',
+  no_target:'无归档目标',no_share_folder:'未配分享目录'};
 const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
+/* 动作类型中文化 */
+const KIND={reshare:'转存再分享',transfer:'转存',transfer_plan:'转存计划',judge:'完结判定',
+  judge_skip:'判定跳过',cleanup:'清理源文件',library_scan:'库扫描',category_skip:'分类跳过',
+  genre_skip:'类型跳过',category_filter:'分类设置',archive_plan:'归档计划',rollback:'数据回滚',
+  auto_cleanup:'自动清理',rescrape:'重新刮削'};
+const kindCn=k=>KIND[String(k??'')]||String(k??'');
+/* 详情里的判定原因中文化，并去掉后面的证据字典 */
+const detailCn=v=>{
+  let t=String(v??'');
+  t=t.split(' | {')[0];
+  const M=[['message_ended','TG 标完结'],['message_complete','TG 标完结'],
+    ['tmdb_status_ended','TMDB 已完结'],['episodes_complete','集数已齐'],
+    ['tmdb_not_ended','TMDB 仍在更新'],['tmdb_missing','TMDB 查询失败'],
+    ['not_finished','未完结'],['no_share_folder','未配置分享目录'],
+    ['missing_link','无领取链接'],['no_target','无归档目标'],['incomplete','本地集数不全']];
+  for(const [k,v2] of M){ if(t.startsWith(k)){ t=v2+t.slice(k.length); break; } }
+  return t;
+};
 function localTime(iso){
   if(!iso) return '';
   const d=new Date(iso);
@@ -366,9 +386,9 @@ function actsTable(list){
   return list.length
     ?'<table><thead><tr><th>时间</th><th>类型</th><th>tmdb</th><th>结果</th><th>详情</th></tr></thead><tbody>'
       +list.map(r=>'<tr><td class="mono">'+esc((r.ts||'').slice(5,19))+'</td>'
-        +'<td>'+esc(r.kind)+'</td><td class="mono">'+esc(r.tmdb_id||'')+'</td>'
+        +'<td>'+esc(kindCn(r.kind))+'</td><td class="mono">'+esc(r.tmdb_id||'')+'</td>'
         +'<td><span class="tag '+(/^(ok|finished|dry_run|planned|True|deleted)$/.test(r.result||'')?'t-ok':'t-warn')+'">'+esc(resultCn(r.result))+'</span></td>'
-        +'<td class="mono nowrap" title="'+esc(r.detail||'')+'">'+esc((r.detail||'').slice(0,110))+'</td></tr>').join('')
+        +'<td class="mono nowrap" title="'+esc(r.detail||'')+'">'+esc(detailCn(r.detail).slice(0,110))+'</td></tr>').join('')
       +'</tbody></table>'
     :'<div class="empty">暂无动作</div>';
 }
