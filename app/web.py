@@ -369,8 +369,11 @@ async function loadItems(){
         const loc=r.local_path
           ?'<span class="mono nowrap" title="'+esc(r.local_path)+'">'+esc(r.local_path.split('/').slice(-2).join('/'))+'</span>'
           :'<span class="tag t-bad">无</span>';
-        const act=(r.state==='archived'||r.state==='finished')
-          ?'<button class="ghost mini" title="清理网盘源文件" onclick="doClean('+r.tmdb_id+')">清理</button>':'<span class="sub">—</span>';
+        const canClean = !r.purged && r.has_source
+          && (r.state==='archived'||r.state==='finished');
+        const act = canClean
+          ? '<button class="ghost mini" title="清理网盘源文件" onclick="doClean('+r.tmdb_id+')">清理</button>'
+          : '<span class="dim">—</span>';
         const dot=(on,txt,tip)=>{
           return '<span class="fx '+(on?'y':'n')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
         };
@@ -378,11 +381,14 @@ async function loadItems(){
           : (r.incomplete ? dot(false,'集数不全','本地集数少于 TMDB，不自动删')
           : (r.no_source ? dot(false,'无源可清','网盘上没有对应实体目录')
                          : dot(false,'网盘未清')));
-        return '<tr><td class="fxbox">'+dot(r.persisted,'转存')+dot(r.shared,'分享')+purgeTxt+'</td>'
+        const prog = r.purged
+          ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清理</span>'
+          : dot(r.persisted,'转存')+dot(r.shared,'分享')+purgeTxt;
+        return '<tr><td class="fxbox">'+prog+'</td>'
           +'<td><b>'+esc(r.title||'')+'</b> <span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></td>'
           +'<td>'+esc(r.category||'')+'</td><td>'+loc+'</td>'
-          +'<td'+(r.purged?' title="判定：'+esc(cn(r.note))+' · 源文件已删除"':'')+'>'
-          +esc(r.purged?'已清理':cn(r.note))+'</td><td>'+act+'</td></tr>';
+          +'<td>'+(r.purged?'<span class="dim">源文件已删除</span>':esc(cn(r.note)))+'</td>'
+          +'<td>'+act+'</td></tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';
 }

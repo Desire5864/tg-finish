@@ -175,7 +175,8 @@ class Store:
                  (SELECT COUNT(*) FROM actions a WHERE a.tmdb_id=i.tmdb_id
                     AND a.kind='reshare' AND a.result='True')                  AS share_n,
                  (SELECT a.detail FROM actions a WHERE a.tmdb_id=i.tmdb_id
-                    AND a.kind='reshare' AND a.result='True' ORDER BY a.id DESC LIMIT 1) AS share_detail
+                    AND a.kind='reshare' AND a.result='True' ORDER BY a.id DESC LIMIT 1) AS share_detail,
+                 (SELECT COUNT(*) FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id) AS lib_n
                FROM items i ORDER BY i.updated_at DESC LIMIT ?""", (limit,))
         out = []
         for r in rows:
@@ -185,6 +186,7 @@ class Store:
             d["purged"] = bool(d.get("cleaned_at")) or d.get("state") == "cleaned"
             d["no_source"] = "no_source" in str(d.get("note") or "")
             d["incomplete"] = "incomplete" in str(d.get("note") or "")
+            d["has_source"] = int(d.get("lib_n") or 0) > 0
             out.append(d)
         return out
 
