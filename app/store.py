@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS items(
   share_state TEXT,                -- ok | gone | unknown（后台校验写入）
   share_checked TEXT,              -- 最近一次校验时间
   share_detail TEXT,               -- 失效原因原文 / 分享标题
+  share_expire TEXT,               -- 到期时间（「长期」或日期）
+  share_vio INTEGER DEFAULT 0,     -- 该分享是否含违规文件
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS actions(
@@ -99,7 +101,8 @@ class Store:
                 self._conn.execute("ALTER TABLE messages ADD COLUMN %s TEXT" % col)
             except sqlite3.OperationalError:
                 pass
-        for col in ("share_url", "share_state", "share_checked", "share_detail"):
+        for col in ("share_url", "share_state", "share_checked", "share_detail",
+                    "share_expire", "share_vio"):
             try:
                 self._conn.execute("ALTER TABLE items ADD COLUMN %s TEXT" % col)
             except sqlite3.OperationalError:
@@ -107,7 +110,7 @@ class Store:
         self._conn.commit()
 
     # ---------- 分享链接 ----------
-    def set_share(self, tmdb_id, url=None, state=None, detail=None):
+    def set_share(self, tmdb_id, url=None, state=None, detail=None, expire=None, vio=None):
         """写分享链接 / 校验结果。state: ok | gone | unknown"""
         if tmdb_id is None:
             return
@@ -123,6 +126,12 @@ class Store:
         if detail is not None:
             parts.append("share_detail=?")
             args.append(str(detail)[:200])
+        if expire is not None:
+            parts.append("share_expire=?")
+            args.append(str(expire)[:20])
+        if vio is not None:
+            parts.append("share_vio=?")
+            args.append(int(vio))
         if not parts:
             return
         self._q("UPDATE items SET %s WHERE tmdb_id=?" % ", ".join(parts),
@@ -266,6 +275,8 @@ class Store:
             d["share_gone"] = st == "gone"
             d["share_wait"] = d["has_share"] and st not in ("ok", "gone")
             d["share_err"] = d.get("share_detail") or ""
+            d["share_expire"] = d.get("share_expire") or ""
+            d["share_vio"] = int(d.get("share_vio") or 0)
             # 转存再分享这个动作本身的状态：最近一次 reshare/transfer 是否成功
             rs = str(d.get("rs_result") or "")
             d["share_failed"] = (not d["has_share"]) and rs not in ("", "True", "true", "ok")

@@ -34,33 +34,57 @@ def parse_share(url):
     return m.group(1), (pm.group(1) if pm else "")
 
 
+def _expire_text(ts):
+    """115 的 expire_time：-1 = 长期，其余是秒级时间戳。"""
+    try:
+        v = int(ts)
+    except (TypeError, ValueError):
+        return ""
+    if v < 0:
+        return "长期"
+    if v == 0:
+        return ""
+    try:
+        import datetime
+        return datetime.datetime.fromtimestamp(v).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
 def check(url, timeout=12):
-    """返回 (state, detail)。
+    """返回 (state, detail, meta)。
 
     state: ok=有效 / gone=已失效（取消、违规、文件删除等） / unknown=网络或接口异常
     detail: 失败时的原始错误文本，成功时为分享标题
+    meta: {"expire": "长期"/"2026-12-31", "vio": 0/1}   # 到期时间、是否含违规文件
     """
+    meta = {"expire": "", "vio": 0}
     code, pwd = parse_share(url)
     if not code:
-        return "unknown", "链接无法解析"
+        return "unknown", "链接无法解析", meta
     req = urllib.request.Request(API % (code, pwd or ""),
                                  headers={"User-Agent": UA, "Referer": "https://115.com/"})
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_CTX) as r:
             body = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return "unknown", "HTTP %s" % e.code
+        return "unknown", "HTTP %s" % e.code, meta
     except Exception as e:
-        return "unknown", repr(e)[:120]
+        return "unknown", repr(e)[:120], meta
 
     try:
         import json
         data = json.loads(body)
     except Exception:
-        return "unknown", "返回非 JSON"
+        return "unknown", "返回非 JSON", meta
 
     if data.get("state") and (data.get("errno") in (0, None)):
         info = ((data.get("data") or {}).get("shareinfo") or {})
-        return "ok", str(info.get("share_title") or "")[:60]
+        meta["expire"] = _expire_text(info.get("expire_time"))
+        try:
+            meta["vio"] = 1 if int(info.get("have_vio_file") or 0) else 0
+        except (TypeError, ValueError):
+            meta["vio"] = 0
+        return "ok", str(info.get("share_title") or "")[:60], meta
     err = str(data.get("error") or "").strip() or ("errno=%s" % data.get("errno"))
-    return "gone", err[:120]
+    return "gone", err[:120], meta

@@ -370,11 +370,16 @@ class Pipeline:
                                      limit=limit)
         out = []
         for r in rows:
-            state, detail = sharecheck.check(r["share_url"])
-            self.store.set_share(r["tmdb_id"], state=state, detail=detail)
-            out.append({"tmdb_id": r["tmdb_id"], "state": state, "detail": detail})
+            state, detail, meta = sharecheck.check(r["share_url"])
+            self.store.set_share(r["tmdb_id"], state=state, detail=detail,
+                                 expire=meta.get("expire") or "", vio=meta.get("vio") or 0)
+            out.append({"tmdb_id": r["tmdb_id"], "state": state, "detail": detail,
+                        "expire": meta.get("expire"), "vio": meta.get("vio")})
             if state == "gone":
                 log.warning("分享失效 tmdb=%s %s：%s", r["tmdb_id"], r.get("title"), detail)
+            elif meta.get("vio"):
+                log.warning("分享含违规文件 tmdb=%s %s（到期 %s）",
+                            r["tmdb_id"], r.get("title"), meta.get("expire"))
             time.sleep(1.2)      # 别把 115 接口打太急
         if out:
             log.info("分享巡检完成：%d 条，失效 %d", len(out),
