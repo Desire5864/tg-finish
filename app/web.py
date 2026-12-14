@@ -97,9 +97,16 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #recs td:nth-child(1),#recs td:nth-child(2),#msgs td:nth-child(1),#msgs td:nth-child(2),
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
-#items td:nth-child(1),#items td:nth-child(3),#items td:nth-child(4),
-#items td:nth-child(5),#items td:nth-child(6){white-space:nowrap}
-#items td:nth-child(1){min-width:96px}
+#items table{table-layout:fixed;min-width:820px}
+#items th,#items td{padding:0 14px;height:46px;vertical-align:middle;white-space:nowrap}
+#items th{font-size:11px;letter-spacing:.04em}
+#items .c-src{width:112px}#items .c-ttl{width:auto}
+#items .c-cat{width:100px}
+#items .c-note{width:132px}#items .c-act{width:88px}
+#items td.c-ttl{overflow:hidden}
+#items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
+#items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
+#items .tline .tid{flex:0 0 auto}
 #items th:nth-child(2),#items td:nth-child(2){min-width:210px}
 td b{font-weight:600}
 .tid{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
@@ -364,11 +371,13 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th>网盘清理</th><th>标题</th><th>分类</th><th>本地</th><th>原因</th><th>操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-src">网盘源文件</th><th class="c-ttl">标题</th><th class="c-cat">分类</th><th class="c-loc">本地副本</th><th class="c-note">判定原因</th><th class="c-act">操作</th></tr></thead><tbody>'
       +it.map(r=>{
-        const loc=r.local_path
-          ?'<span class="mono nowrap" title="'+esc(r.local_path)+'">'+esc(r.local_path.split('/').slice(-2).join('/'))+'</span>'
-          :'<span class="tag t-bad">无</span>';
+        const locTag = r.purged
+          ? '<span class="fx n" title="源文件已删除">已删除</span>'
+          : (r.local_show
+              ? '<span class="fx y" title="'+esc(r.local_show)+'">有副本</span>'
+              : '<span class="fx n" title="本地媒体库里没有该片目录">无副本</span>');
         const canClean = !r.purged && r.has_source
           && (r.state==='archived'||r.state==='finished');
         const act = canClean
@@ -378,17 +387,18 @@ async function loadItems(){
           return '<span class="fx '+(on?'y':'n')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
         };
         const purgeTxt = r.purged ? dot(true,'网盘已清')
-          : (r.incomplete ? dot(false,'集数不全','本地集数少于 TMDB，不自动删')
-          : (r.no_source ? dot(false,'无源可清','网盘上没有对应实体目录')
-                         : dot(false,'网盘未清')));
+          : (r.incomplete ? dot(false,'集数不全','本地集数少于 TMDB，暂不自动删除')
+          : (r.no_source ? dot(false,'无源文件','网盘上没有对应实体目录')
+                         : dot(false,'未清除')));
         // 只保留「网盘清理」这一个维度：转存与分享是同一次动作的结果，列出来冗余
         const prog = r.purged
-          ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清理</span>'
+          ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清除</span>'
           : purgeTxt;
         return '<tr><td class="fxbox">'+prog+'</td>'
-          +'<td><b>'+esc(r.title||'')+'</b> <span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></td>'
-          +'<td>'+esc(r.category||'')+'</td><td>'+loc+'</td>'
-          +'<td>'+(r.purged?'<span class="dim">源文件已删除</span>':esc(cn(r.note)))+'</td>'
+          +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b>'
+          +'<span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></div></td>'
+          +'<td>'+esc(r.category||'')+'</td><td class="fxbox">'+locTag+'</td>'
+          +'<td class="dim">'+esc(cn(r.note)||'—')+'</td>'
           +'<td>'+act+'</td></tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';

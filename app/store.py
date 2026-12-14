@@ -176,7 +176,9 @@ class Store:
                     AND a.kind='reshare' AND a.result='True')                  AS share_n,
                  (SELECT a.detail FROM actions a WHERE a.tmdb_id=i.tmdb_id
                     AND a.kind='reshare' AND a.result='True' ORDER BY a.id DESC LIMIT 1) AS share_detail,
-                 (SELECT COUNT(*) FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id) AS lib_n
+                 (SELECT COUNT(*) FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id) AS lib_n,
+                 (SELECT lc.path FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id
+                    ORDER BY lc.is_hot DESC LIMIT 1) AS lib_path
                FROM items i ORDER BY i.updated_at DESC LIMIT ?""", (limit,))
         out = []
         for r in rows:
@@ -187,6 +189,8 @@ class Store:
             d["no_source"] = "no_source" in str(d.get("note") or "")
             d["incomplete"] = "incomplete" in str(d.get("note") or "")
             d["has_source"] = int(d.get("lib_n") or 0) > 0
+            # 本地路径：优先库索引（items.local_path 曾长期没写入），已清理的视为已删除
+            d["local_show"] = "" if d["purged"] else (d.get("local_path") or d.get("lib_path") or "")
             out.append(d)
         return out
 

@@ -69,9 +69,11 @@ class Pipeline:
             parsed["skipped"] = "category"
             return parsed
 
+        lib = self.store.find_library(parsed["tmdb_id"])
         self.store.touch_item(parsed["tmdb_id"],
                               title=parsed["title"], year=parsed["year"],
-                              category=parsed["category"])
+                              category=parsed["category"],
+                              local_path=(lib[0]["path"] if lib else ""))
         if not skip_judge and parsed.get("state") and "完结" in parsed["state"]:
             self.judge(parsed["tmdb_id"], trigger="message", msg=parsed)
         return parsed
@@ -161,7 +163,7 @@ class Pipeline:
             return result
 
         self.store.touch_item(tmdb_id, state="finished", finished_at="now",
-                              note=reason)
+                              note=reason, local_path=local_path or "")
         self.store.log_action("judge", tmdb_id, detail="%s | %s" % (reason, evidence),
                               result="finished")
 
