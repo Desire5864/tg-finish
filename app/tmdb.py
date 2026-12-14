@@ -87,10 +87,13 @@ class TMDB:
         evidence = {"status": status, "tmdb_episodes": total, "local_episodes": local_episodes,
                     "msg_ended": bool(msg_ended), "msg_episodes": msg_episodes}
 
-        # 消息说完结 + 集数对得上 -> 认完结（TMDB 的 status 往往要滞后几天才更新）
-        if cfg.get("trust_message_state", True) and msg_ended and msg_episodes and total \
-                and msg_episodes >= total:
-            return True, "message_complete", evidence
+        # 以 TG 频道的完结标记为准：只要消息标了完结就认完结。
+        # TMDB 的 status 常滞后几天，集数也可能把多季合并，不能作为前置条件。
+        # 集数差异只记进 evidence，供事后核对（不阻断处理）。
+        if cfg.get("trust_message_state", True) and msg_ended:
+            evidence["episodes_match"] = bool(
+                msg_episodes is not None and total and msg_episodes >= total)
+            return True, "message_ended", evidence
 
         if cfg.get("require_tmdb_ended", True) and not ended:
             if not (cfg.get("allow_episode_complete", True) and local_episodes and total

@@ -1,4 +1,5 @@
 """编排：消息 -> 完结判定 -> 本地库比对 -> 转存/归档/清理计划。"""
+import json
 import logging
 import os
 import threading
@@ -76,22 +77,53 @@ class Pipeline:
         return parsed
 
     # ---------- 完结判定 ----------
+    def _allowed_category(self, msg):
+        """分类/类型闸。judge 必须过这道闸：
+        手动触发或定时巡检不经过消息入口，否则白名单外的片也会被判定并转存。
+        """
+        if not msg:
+            return False, "no_message"
+        cat = msg.get("category") or ""
+        inc = self.cfg["finish"].get("include_categories") or []
+        exc = self.cfg["finish"].get("exclude_categories") or []
+        gexc = self.cfg["finish"].get("exclude_genres") or []
+        genres = msg.get("genres") or []
+        if isinstance(genres, str):
+            try:
+                genres = json.loads(genres or "[]")
+            except Exception:
+                genres = []
+        bad = [g for g in genres if g in gexc]
+        if bad:
+            return False, "genre:%s" % ",".join(bad)
+        if inc and cat not in inc:
+            return False, "category:%s" % cat
+        if cat in exc:
+            return False, "category_blocked:%s" % cat
+        return True, "ok"
+
     def judge(self, tmdb_id, trigger="manual", msg=None):
         with self._lock:
+            if not msg:
+                row = self.store.latest_finished_message(tmdb_id)
+                if row:
+                    msg = {"state": row.get("state"), "episode_end": row.get("episode_end"),
+                           "category": row.get("category"), "genres": row.get("genres"),
+                           "link": row.get("link"), "password": row.get("password"),
+                           "bot_ref": row.get("bot_ref") or None,
+                           "channel_bot": row.get("channel_bot") or ""}
+            ok, why = self._allowed_category(msg)
+            if not ok:
+                self.store.log_action("judge_skip", tmdb_id,
+                                      detail="分类=%s | %s" % ((msg or {}).get("category"), why),
+                                      result="skipped")
+                return {"tmdb_id": tmdb_id, "finished": False, "reason": "filtered:" + why,
+                        "actions": []}
             return self._judge_locked(tmdb_id, trigger, msg)
 
     def _judge_locked(self, tmdb_id, trigger, msg):
         cfg_f = self.cfg["finish"]
         item = self.store.get_item(tmdb_id) or {}
-        # 定时/手动判定没有 msg 时，用库里最近一条完结消息补上
-        # （否则拿不到「消息标完结」和「完结集数」，会一直判 tmdb_not_ended）
-        if not msg:
-            row = self.store.latest_finished_message(tmdb_id)
-            if row:
-                msg = {"state": row.get("state"), "episode_end": row.get("episode_end"),
-                       "link": row.get("link"), "password": row.get("password"),
-                       "bot_ref": row.get("bot_ref") or None,
-                       "channel_bot": row.get("channel_bot") or ""}
         lib = self.store.find_library(tmdb_id)
         local_path, local_hot, local_eps = None, 0, None
         if lib:
