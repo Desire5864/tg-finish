@@ -98,7 +98,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:auto;min-width:1132px}
+#items table{table-layout:fixed;width:auto;min-width:1166px}
 #items th,#items td{padding:0 8px;height:44px;vertical-align:middle;white-space:nowrap}
 #items th+th,#items td+td{border-left:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 #items th{font-size:11.5px;letter-spacing:.03em}
@@ -111,9 +111,9 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
    而规格反而被截断）。其余列压到内容所需最小宽度。 */
 /* 列宽用固定值、表格不铺满：每列只比内容宽一点，多余空白留在表格右边缘，
    不会夹在「标题」和「年份」之间（百分比方案会把空白按比例放大到标题列）。 */
-#items .c-ttl{width:212px}
+#items .c-ttl{width:240px}
 #items .c-time{width:90px}
-#items .c-year{width:44px}
+#items .c-year{width:56px}
 #items .c-tmdb{width:54px}
 #items .c-ep{width:92px}
 #items .c-spec{width:196px}
@@ -121,8 +121,8 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items .c-size{width:62px}
 #items .c-cat{width:52px}
 #items .c-store{width:84px}
-#items .c-share{width:100px}
-#items .c-state{width:104px}
+#items .c-share{width:98px}
+#items .c-state{width:100px}
 #items .specwrap{font-size:12.5px}
 #items .c-state .mini{margin-left:6px;padding:0 6px;height:20px;line-height:18px;font-size:11px}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
@@ -130,7 +130,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items .tline .tid{flex:0 0 auto}
 
 /* 窄屏（内嵌面板、手机）：一行折叠成一张卡，不再横向滚动 */
-@media (max-width:1400px){
+@media (max-width:1430px){
   #items table{display:block;min-width:0;width:100%;table-layout:auto}
   #items thead{display:none}
   #items tbody{display:block}
