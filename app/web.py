@@ -98,7 +98,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:auto;min-width:1134px}
+#items table{table-layout:fixed;width:auto;min-width:1132px}
 #items th,#items td{padding:0 8px;height:44px;vertical-align:middle;white-space:nowrap}
 #items th+th,#items td+td{border-left:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 #items th{font-size:11.5px;letter-spacing:.03em}
@@ -121,12 +121,10 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items .c-size{width:62px}
 #items .c-cat{width:52px}
 #items .c-store{width:84px}
-#items .c-share{width:102px}
+#items .c-share{width:100px}
 #items .c-state{width:104px}
 #items .specwrap{font-size:12.5px}
 #items .c-state .mini{margin-left:6px;padding:0 6px;height:20px;line-height:18px;font-size:11px}
-#items .shbox{display:flex;flex-direction:column;gap:2px;align-items:flex-start;line-height:1.35}
-#items .shsub{font-size:10.5px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
@@ -453,25 +451,15 @@ async function loadItems(){
         const epTxt=(r.m_season||'')+(r.m_epts||'')||'—';
         // 分享：115 会因违规取消分享，所以除了「有没有链接」还要看后台校验结果
         // 分享列 = 转存再分享这件事的状态：动作是否成功 → 生成的链接是否还有效
-        // 分享列：主标签给状态，副行给到期时间（115 的「长期」就是 expire_time=-1）
-        const shareMain = r.has_share
-          ? (r.share_ok
-              ? (r.share_vio
-                  ? '<span class="fx b" title="115 标记该分享含违规文件">违规</span>'
-                  : '<a class="fx y" href="'+esc(r.share_url)+'" target="_blank" rel="noopener" '
-                    +'title="转存再分享成功，点击打开">已分享</a>')
-              : (r.share_gone
-                  ? '<span class="fx b" title="'+esc(r.share_err||'分享已失效')+'">已失效</span>'
-                  : dot(false,'待校验','已转存再分享，链接尚未校验')))
-          : (r.share_failed
-              ? '<span class="fx w" title="'+esc(r.rs_detail||'转存再分享未成功')+'">分享失败</span>'
-              : dot(false,'未分享','还没走到转存再分享'));
-        const shareSub = r.has_share
-          ? (r.share_vio ? '含违规文件' : (r.share_expire||''))
-          : '';
-        const shareTxt = '<div class="shbox">'+shareMain
-          +(shareSub?'<span class="shsub" title="到期时间：'+esc(shareSub)+'">'+esc(shareSub)+'</span>':'')
-          +'</div>';
+        // 分享列只保留三个值：长期 / 违规 / —，统一套胶囊框（与其它列一致）
+        const shareTxt = (r.has_share && r.share_ok && !r.share_vio)
+          ? '<span class="fx y" title="分享有效，到期：'+esc(r.share_expire||'未知')+'">'
+            +esc(r.share_expire||'长期')+'</span>'
+          : (r.has_share && r.share_vio
+              ? '<span class="fx b" title="115 标记该分享含违规文件">违规</span>'
+              : '<span class="fx n" title="'+esc(
+                    r.share_gone ? ('分享已失效：'+(r.share_err||'已取消'))
+                    : (r.share_failed ? ('转存再分享失败：'+(r.rs_detail||'')) : '没有分享链接'))+'">—</span>');
         // 状态列：正常完结只显示「已完结」，异常才显示具体原因（悬停看原值）
         const n=String(r.note||'');
         const okNote=!n||/^(message_ended|message_complete|tmdb_status_ended|episodes_complete|no_source)$/.test(n);
