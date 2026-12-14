@@ -98,32 +98,37 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:100%;min-width:1000px}
-#items th,#items td{padding:0 10px;height:44px;vertical-align:middle;white-space:nowrap}
+#items table{table-layout:fixed;width:auto;min-width:1016px}
+#items th,#items td{padding:0 8px;height:44px;vertical-align:middle;white-space:nowrap}
+#items th+th,#items td+td{border-left:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 #items th{font-size:11.5px;letter-spacing:.03em}
 #items td{color:var(--fg2);font-size:13px}
 #items td.mono{font-size:12.5px}
 #items .fx{font-size:11.5px}
 #items td.c-ttl{overflow:hidden;color:var(--fg)}
 #items .specwrap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px}
-/* 列宽：标题吃剩余宽度，其余按内容定宽（11 列） */
-#items .c-ttl{width:auto;min-width:158px}
-#items .c-year{width:52px}
-#items .c-tmdb{width:64px}
-#items .c-ep{width:112px}
-#items .c-spec{width:158px}
-#items .c-files{width:54px}
-#items .c-size{width:72px}
-#items .c-cat{width:62px}
-#items .c-store{width:112px}
-#items .c-state{width:92px}
-#items .c-act{width:46px}
+/* 列宽：标题定宽，剩余宽度全部给「规格」（原来给标题，短标题时右边留一大片空白，
+   而规格反而被截断）。其余列压到内容所需最小宽度。 */
+/* 列宽用固定值、表格不铺满：每列只比内容宽一点，多余空白留在表格右边缘，
+   不会夹在「标题」和「年份」之间（百分比方案会把空白按比例放大到标题列）。 */
+#items .c-ttl{width:220px}
+#items .c-year{width:48px}
+#items .c-tmdb{width:58px}
+#items .c-ep{width:98px}
+#items .c-spec{width:204px}
+#items .c-files{width:46px}
+#items .c-size{width:68px}
+#items .c-cat{width:58px}
+#items .c-store{width:88px}
+#items .c-state{width:80px}
+#items .c-act{width:48px}
+#items .specwrap{font-size:12.5px}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
 
 /* 窄屏（内嵌面板、手机）：一行折叠成一张卡，不再横向滚动 */
-@media (max-width:1100px){
+@media (max-width:1360px){
   #items table{display:block;min-width:0;width:100%;table-layout:auto}
   #items thead{display:none}
   #items tbody{display:block}
@@ -134,7 +139,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
   #items td.mono{font-size:12px}
   #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
-  #items td.c-ttl{grid-column:1/-1;margin-bottom:4px;font-size:14px}
+  #items td.c-ttl{grid-column:1/-1;width:auto;margin-bottom:4px;font-size:14px}
   #items td.c-ttl::before,#items td.c-act::before{display:none}
   #items td.c-spec,#items td.c-ep,#items td.c-store{grid-column:span 2}
   #items .fx{padding:1px 6px 1px 5px;font-size:10.5px;gap:4px}
@@ -444,13 +449,13 @@ async function loadItems(){
           : (okNote ? '<span class="fx y">已完结</span>'
                     : '<span class="fx w" title="'+esc(cn(n))+'">'+esc(shortNote(n))+'</span>');
         return '<tr>'
-          +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b></div></td>'
+          +'<td class="c-ttl"><div class="tline"><b title="'+esc(r.title||'')+'">'+esc(r.title||'')+'</b></div></td>'
           +td('年份','c-year mono',esc(r.year||'—'))
           +td('TMDB','c-tmdb mono',esc(r.tmdb_id||'—'))
           +td('季集','c-ep mono',esc(epTxt))
           +td('规格','c-spec','<div class="specwrap" title="'+esc(r.m_spec||'')+'">'
                +esc(r.m_spec||'—')+'</div>')
-          +td('文件','c-files mono',esc(r.m_files?r.m_files+' 个':'—'))
+          +td('文件','c-files mono',esc(r.m_files||'—'))
           +td('大小','c-size mono',esc(r.m_size||'—'))
           +td('分类','c-cat',esc(r.category||'—'))
           +td('网盘','c-store','<div class="fxbox">'+prog+'</div>')
