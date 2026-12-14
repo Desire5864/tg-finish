@@ -38,9 +38,55 @@ RE_GIMY_CAT = re.compile(r"分\s*类\s*[:：]\s*(?P<v>.+)$", re.M)
 RE_GIMY_TMDB = re.compile(r"TMDB\s*ID\s*[:：]\s*(?P<v>\d+)", re.I)
 RE_GIMY_GENRE = re.compile(r"类\s*型\s*[:：]\s*(?P<v>.+)$", re.M)
 RE_GIMY_SIZE = re.compile(r"大\s*小\s*[:：]\s*(?P<v>[\d.]+\s*[KMGT]B)", re.I | re.M)
+RE_GIMY_FILES = re.compile(r"文\s*件\s*[:：]\s*(?P<v>\d+)\s*个")
 RE_GIMY_SCORE = re.compile(r"评\s*分\s*[:：]\s*(?P<v>\d+(?:\.\d+)?)", re.M)
 
 EMOJI_PREFIX = "🎥📺🎬🎞️🍿 "
+
+
+# 规格串拆分（实测样本：4K WEB-DL HQ HDR10 60fps / 1080P CR WEB-DL / 4K MAX WEB-DL DV.HDR10 …）
+_RE_RES = re.compile(r"^(4K|2160P|1080P|720P|480P)$", re.I)
+_RE_FPS = re.compile(r"^(\d{2,3})FPS$", re.I)
+_RE_HDR = re.compile(r"^(HDR10\+?|HDR|DV|DOVI|SDR|HLG)$", re.I)
+_RE_SRC = re.compile(r"^(WEB-?DL|WEBRIP|BLU-?RAY|REMUX|HDTV|BDRIP|BD)$", re.I)
+RE_HQ = {"HQ", "CR", "高码"}
+RE_PLATFORM = {"netflix", "max", "itunes", "disney+", "friday", "amazon", "appletv",
+               "hulu", "prime", "bilibili", "youku", "iqiyi"}
+
+
+def split_spec(spec):
+    """把规格串拆成 分辨率/来源/高码率/画质/帧率/平台/其它。
+
+    只做确定性规则匹配，识别不了的原样进 other，不丢信息。
+    """
+    out = {"res": "", "src": "", "hq": "", "hdr": "", "fps": "",
+           "platform": "", "other": []}
+    hdrs = []
+    for tok in re.split(r"\s+", (spec or "").strip()):
+        if not tok:
+            continue
+        # 只有 DV.HDR10 这种「字母词.字母词」才拆；5.1 之类不能拆
+        parts = (tok.split(".") if re.match(r"^[A-Za-z][A-Za-z0-9+]*(\.[A-Za-z][A-Za-z0-9+]*)+$", tok)
+                 else [tok])
+        for piece in parts:
+            if not piece:
+                continue
+            if not out["res"] and _RE_RES.match(piece):
+                out["res"] = piece.upper().replace("2160P", "4K")
+            elif not out["fps"] and _RE_FPS.match(piece):
+                out["fps"] = piece.lower()
+            elif _RE_HDR.match(piece) and piece.upper() not in hdrs:
+                hdrs.append(piece.upper())
+            elif not out["src"] and _RE_SRC.match(piece):
+                out["src"] = piece.upper().replace("WEBRIP", "WEBRip")
+            elif not out["hq"] and piece.upper() in RE_HQ:
+                out["hq"] = piece.upper()
+            elif not out["platform"] and piece.lower() in RE_PLATFORM:
+                out["platform"] = piece
+            else:
+                out["other"].append(piece)
+    out["hdr"] = "+".join(hdrs)
+    return out
 
 
 def _clean(s):
@@ -90,6 +136,9 @@ def _parse_gimy(lines, out):
     ms = RE_GIMY_SIZE.search(full)
     if ms:
         out["size_text"] = ms.group("v").replace(" ", "")
+    mf = RE_GIMY_FILES.search(full)
+    if mf:
+        out["files"] = int(mf.group("v"))
     msc = RE_GIMY_SCORE.search(full)
     if msc:
         out["score"] = msc.group("v")
@@ -108,7 +157,7 @@ def parse(text):
         return None
     out = {"category": None, "title": None, "year": None, "tmdb_id": None,
            "season": None, "episode": None, "state": None, "spec": None,
-           "size_text": None, "score": None, "genres": [], "episode_end": None,
+           "size_text": None, "score": None, "genres": [], "episode_end": None, "files": None,
            "raw": text[:2000]}
 
     lines = [l.strip() for l in text.splitlines() if l.strip()]

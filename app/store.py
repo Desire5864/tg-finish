@@ -5,6 +5,8 @@ import sqlite3
 import threading
 import time
 
+from .parser import split_spec
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -18,6 +20,7 @@ CREATE TABLE IF NOT EXISTS messages(
   season INTEGER,
   episode INTEGER,
   episode_end INTEGER,
+  files INTEGER,
   genres TEXT,
   state TEXT,
   spec TEXT,
@@ -89,7 +92,7 @@ class Store:
             pass
         self._conn.executescript(SCHEMA)
         # 轻量迁移：老库补列
-        for col in ("bot_ref", "channel_bot", "episode_end", "genres"):
+        for col in ("bot_ref", "channel_bot", "episode_end", "genres", "files"):
             try:
                 self._conn.execute("ALTER TABLE messages ADD COLUMN %s TEXT" % col)
             except sqlite3.OperationalError:
@@ -106,15 +109,15 @@ class Store:
     def upsert_message(self, m):
         self._q(
             """INSERT INTO messages(channel_id,msg_id,msg_date,category,title,year,tmdb_id,
-               season,episode,episode_end,genres,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               season,episode,episode_end,files,genres,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(channel_id,msg_id) DO UPDATE SET
                  state=excluded.state, link=excluded.link, password=excluded.password,
                  bot_ref=excluded.bot_ref, channel_bot=excluded.channel_bot,
                  spec=excluded.spec, size_text=excluded.size_text""",
             (m["channel_id"], m["msg_id"], m.get("msg_date"), m.get("category"), m.get("title"),
              m.get("year"), m.get("tmdb_id"), m.get("season"), m.get("episode"),
-             m.get("episode_end"),
+             m.get("episode_end"), m.get("files"),
              json.dumps(m.get("genres") or [], ensure_ascii=False), m.get("state"),
              m.get("spec"), m.get("size_text"), m.get("score"), m.get("link"), m.get("password"),
              m.get("bot_ref"), m.get("channel_bot"), m.get("raw")),
@@ -178,7 +181,11 @@ class Store:
                     AND a.kind='reshare' AND a.result='True' ORDER BY a.id DESC LIMIT 1) AS share_detail,
                  (SELECT COUNT(*) FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id) AS lib_n,
                  (SELECT lc.path FROM library_cache lc WHERE lc.tmdb_id=i.tmdb_id
-                    ORDER BY lc.is_hot DESC LIMIT 1) AS lib_path
+                    ORDER BY lc.is_hot DESC LIMIT 1) AS lib_path,
+                 (SELECT m.season || '|' || IFNULL(m.episode,'') || '|' || IFNULL(m.episode_end,'')
+                         || '|' || IFNULL(m.state,'') || '|' || IFNULL(m.spec,'')
+                         || '|' || IFNULL(m.size_text,'') || '|' || IFNULL(m.files,'')
+                    FROM messages m WHERE m.tmdb_id=i.tmdb_id ORDER BY m.id DESC LIMIT 1) AS msg_meta
                FROM items i ORDER BY i.updated_at DESC LIMIT ?""", (limit,))
         out = []
         for r in rows:
@@ -188,6 +195,33 @@ class Store:
             d["purged"] = bool(d.get("cleaned_at")) or d.get("state") == "cleaned"
             d["no_source"] = "no_source" in str(d.get("note") or "")
             d["incomplete"] = "incomplete" in str(d.get("note") or "")
+            # 最近一条消息的 集数/规格/大小/文件数（拆成前端可直接用的字段）
+            raw = str(d.get("msg_meta") or "").split("|")
+            raw += [""] * (7 - len(raw))
+            season, ep, ep_end = raw[0], raw[1], raw[2]
+            def _n(v):
+                try:
+                    return "%02d" % int(v)
+                except (TypeError, ValueError):
+                    return ""
+            # 季、集分开给，前端各自成字段（用户要求「季 S01」「集 E01-E21」独立展示）
+            d["m_season"] = ("S" + _n(season)) if season else ""
+            d["m_epts"] = ""
+            if ep:
+                d["m_epts"] = "E" + _n(ep)
+                if ep_end:
+                    d["m_epts"] += "-E" + _n(ep_end)
+            d["m_state"] = raw[3]
+            d["m_spec"] = raw[4]
+            sp = split_spec(raw[4])
+            d["m_res"] = sp["res"] or "—"
+            d["m_src"] = sp["src"] or "—"
+            d["m_hq"] = sp["hq"] or "—"
+            d["m_hdr"] = sp["hdr"] or "—"
+            d["m_fps"] = sp["fps"] or "—"
+            d["m_plat"] = sp["platform"]
+            d["m_size"] = raw[5]
+            d["m_files"] = raw[6]
             d["has_source"] = int(d.get("lib_n") or 0) > 0
             # 本地路径：优先库索引（items.local_path 曾长期没写入），已清理的视为已删除
             d["local_show"] = "" if d["purged"] else (d.get("local_path") or d.get("lib_path") or "")

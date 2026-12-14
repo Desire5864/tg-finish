@@ -97,17 +97,26 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #recs td:nth-child(1),#recs td:nth-child(2),#msgs td:nth-child(1),#msgs td:nth-child(2),
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
-#items table{table-layout:fixed;min-width:820px}
-#items th,#items td{padding:0 14px;height:46px;vertical-align:middle;white-space:nowrap}
+#items table{table-layout:fixed;width:100%;min-width:1720px}
+#items th,#items td{padding:0 12px;height:46px;vertical-align:middle;white-space:nowrap}
+#items td.c-ttl{overflow:hidden}
+#items .c-sm,#items .c-md{color:var(--fg2)}
+#items .tmeta .kv{flex:0 0 auto;font-family:ui-monospace,Consolas,monospace;color:var(--fg)}
+#items .tmeta .kv i{font-style:normal;color:var(--muted);margin-right:4px;font-family:inherit}
+#items .tmeta .spec{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
+  color:var(--muted);flex:1 1 auto}
 #items th{font-size:11px;letter-spacing:.04em}
-#items .c-src{width:112px}#items .c-ttl{width:auto}
-#items .c-cat{width:100px}
-#items .c-note{width:132px}#items .c-act{width:88px}
+/* 列宽：标题吃剩余宽度，其余按内容定宽（顺序：标题/年份/TMDB/分类/本地/原因/源文件/操作） */
+#items .c-ttl{width:268px}
+#items .c-sm{width:74px}
+#items .c-md{width:96px}
+#items .c-loc,#items .c-src{width:100px}
+#items .c-note{width:118px}
+#items .c-act{width:54px}
 #items td.c-ttl{overflow:hidden}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
-#items th:nth-child(2),#items td:nth-child(2){min-width:210px}
 td b{font-weight:600}
 .tid{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
 .fxbox{display:flex;gap:5px;flex-wrap:nowrap;min-width:96px;align-items:center}
@@ -371,7 +380,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-src">网盘源文件</th><th class="c-ttl">标题</th><th class="c-cat">分类</th><th class="c-loc">本地副本</th><th class="c-note">判定原因</th><th class="c-act">操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-sm">年份</th><th class="c-sm">TMDB</th><th class="c-sm">季</th><th class="c-md">集</th><th class="c-sm">分辨率</th><th class="c-md">来源</th><th class="c-sm">高码率</th><th class="c-md">画质</th><th class="c-sm">帧率</th><th class="c-sm">文件</th><th class="c-md">大小</th><th class="c-sm">分类</th><th class="c-md">本地副本</th><th class="c-md">判定原因</th><th class="c-md">网盘源文件</th><th class="c-act">操作</th></tr></thead><tbody>'
       +it.map(r=>{
         const locTag = r.purged
           ? '<span class="fx n" title="源文件已删除">已删除</span>'
@@ -394,12 +403,27 @@ async function loadItems(){
         const prog = r.purged
           ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清除</span>'
           : purgeTxt;
-        return '<tr><td class="fxbox">'+prog+'</td>'
-          +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b>'
-          +'<span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></div></td>'
-          +'<td>'+esc(r.category||'')+'</td><td class="fxbox">'+locTag+'</td>'
-          +'<td class="dim">'+esc(cn(r.note)||'—')+'</td>'
-          +'<td>'+act+'</td></tr>';
+        return '<tr>'
+          +'<td class="c-ttl"><div class="tline"><b>'+esc(r.title||'')+'</b></div></td>'
+          +'<td class="c-sm mono">'+esc(r.year||'—')+'</td>'
+          +'<td class="c-sm mono">'+esc(r.tmdb_id||'—')+'</td>'
+          +'<td class="c-sm mono">'+esc(r.m_season||'—')+'</td>'
+          +'<td class="c-md mono">'+esc(r.m_epts||'—')+'</td>'
+          +'<td class="c-sm">'+esc(r.m_res||'—')+'</td>'
+          +'<td class="c-md">'+esc(r.m_src||'—')+'</td>'
+          +'<td class="c-sm">'+esc(r.m_hq||'—')+'</td>'
+          +'<td class="c-md">'+esc(r.m_hdr||'—')+'</td>'
+          +'<td class="c-sm mono">'+esc(r.m_fps||'—')+'</td>'
+          +'<td class="c-sm mono">'+esc(r.m_files||'—')+'</td>'
+          +'<td class="c-md mono">'+esc(r.m_size||'—')+'</td>'
+          +'<td class="c-sm">'+esc(r.category||'—')+'</td>'
+          +'<td class="c-year num">'+esc(r.year||'—')+'</td>'
+          +'<td class="c-tmdb mono">'+esc(r.tmdb_id||'—')+'</td>'
+          +'<td class="c-cat">'+esc(r.category||'—')+'</td>'
+          +'<td class="c-loc"><div class="fxbox">'+locTag+'</div></td>'
+          +'<td class="c-note dim">'+esc(cn(r.note)||'—')+'</td>'
+          +'<td class="c-src"><div class="fxbox">'+prog+'</div></td>'
+          +'<td class="c-act">'+act+'</td></tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';
 }
