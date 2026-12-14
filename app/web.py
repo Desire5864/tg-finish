@@ -99,11 +99,11 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
   white-space:nowrap}
 #items td:nth-child(1),#items td:nth-child(3),#items td:nth-child(4),
 #items td:nth-child(5),#items td:nth-child(6){white-space:nowrap}
-#items td:nth-child(1){min-width:172px}
+#items td:nth-child(1){min-width:96px}
 #items th:nth-child(2),#items td:nth-child(2){min-width:210px}
 td b{font-weight:600}
 .tid{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
-.fxbox{display:flex;gap:5px;flex-wrap:nowrap;min-width:196px;align-items:center}
+.fxbox{display:flex;gap:5px;flex-wrap:nowrap;min-width:96px;align-items:center}
 .fx{display:inline-flex;align-items:center;gap:5px;padding:1px 8px 1px 7px;border-radius:999px;
   font-size:11px;line-height:1.75;white-space:nowrap;border:1px solid var(--line2);
   color:var(--muted);background:var(--card2)}
@@ -364,7 +364,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th>进度</th><th>标题</th><th>分类</th><th>本地</th><th>原因</th><th>操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th>网盘清理</th><th>标题</th><th>分类</th><th>本地</th><th>原因</th><th>操作</th></tr></thead><tbody>'
       +it.map(r=>{
         const loc=r.local_path
           ?'<span class="mono nowrap" title="'+esc(r.local_path)+'">'+esc(r.local_path.split('/').slice(-2).join('/'))+'</span>'
@@ -381,9 +381,10 @@ async function loadItems(){
           : (r.incomplete ? dot(false,'集数不全','本地集数少于 TMDB，不自动删')
           : (r.no_source ? dot(false,'无源可清','网盘上没有对应实体目录')
                          : dot(false,'网盘未清')));
+        // 只保留「网盘清理」这一个维度：转存与分享是同一次动作的结果，列出来冗余
         const prog = r.purged
           ? '<span class="fx y" title="判定：'+esc(cn(r.note))+'">已清理</span>'
-          : dot(r.persisted,'转存')+dot(r.shared,'分享')+purgeTxt;
+          : purgeTxt;
         return '<tr><td class="fxbox">'+prog+'</td>'
           +'<td><b>'+esc(r.title||'')+'</b> <span class="tid">'+esc(r.year||'')+' · tmdb-'+esc(r.tmdb_id)+'</span></td>'
           +'<td>'+esc(r.category||'')+'</td><td>'+loc+'</td>'
