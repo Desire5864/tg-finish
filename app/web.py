@@ -98,7 +98,7 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items td:nth-child(3),#acts td:nth-child(1),#acts td:nth-child(2){
   white-space:nowrap}
 /* ---------- 完结判定表：宽屏表格 / 窄屏卡片 ---------- */
-#items table{table-layout:fixed;width:auto;min-width:1016px}
+#items table{table-layout:fixed;width:auto;min-width:992px}
 #items th,#items td{padding:0 8px;height:44px;vertical-align:middle;white-space:nowrap}
 #items th+th,#items td+td{border-left:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 #items th{font-size:11.5px;letter-spacing:.03em}
@@ -120,9 +120,9 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
 #items .c-size{width:68px}
 #items .c-cat{width:58px}
 #items .c-store{width:88px}
-#items .c-state{width:80px}
-#items .c-act{width:48px}
+#items .c-state{width:104px}
 #items .specwrap{font-size:12.5px}
+#items .c-state .mini{margin-left:6px;padding:0 6px;height:20px;line-height:18px;font-size:11px}
 #items .tline{display:flex;align-items:baseline;gap:8px;min-width:0}
 #items .tline b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:520}
 #items .tline .tid{flex:0 0 auto}
@@ -140,12 +140,11 @@ td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Consola
   #items td.mono{font-size:12px}
   #items td::before{content:attr(data-k);color:var(--muted);font-size:10.5px;flex:0 0 auto;opacity:.8}
   #items td.c-ttl{grid-column:1/-1;width:auto;margin-bottom:4px;font-size:14px}
-  #items td.c-ttl::before,#items td.c-act::before{display:none}
+  #items td.c-ttl::before{display:none}
   #items td.c-spec,#items td.c-ep,#items td.c-store{grid-column:span 2}
   #items .fx{padding:1px 6px 1px 5px;font-size:10.5px;gap:4px}
   #items .fxbox{gap:6px}
   
-  #items td.c-act:empty{display:none}
   #items .fxbox{min-width:0}
 }
 td b{font-weight:600}
@@ -421,7 +420,7 @@ async function loadItems(){
   const it=(await j('/api/items')).items||[];
   document.getElementById('n-items').textContent=it.filter(x=>x.state==='finished'||x.state==='archived').length;
   document.getElementById('items').innerHTML=it.length
-    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-state">状态</th><th class="c-act">操作</th></tr></thead><tbody>'
+    ?'<table><thead><tr><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-state">状态</th></tr></thead><tbody>'
       +it.map(r=>{
         const canClean = !r.purged && r.has_source
           && (r.state==='archived'||r.state==='finished');
@@ -459,8 +458,7 @@ async function loadItems(){
           +td('大小','c-size mono',esc(r.m_size||'—'))
           +td('分类','c-cat',esc(r.category||'—'))
           +td('网盘','c-store','<div class="fxbox">'+prog+'</div>')
-          +td('状态','c-state',stateTxt)
-          +'<td class="c-act">'+act+'</td></tr>';
+          +td('状态','c-state',stateTxt+act)+'</tr>';
       }).join('')+'</tbody></table>'
     :'<div class="empty">暂无条目</div>';
 }
