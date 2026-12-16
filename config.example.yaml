@@ -107,6 +107,9 @@ cleanup:
   # 只处理 archived 状态的条目；目录名必须是「名称 (年份) {tmdb-ID}」
   auto: true
   auto_delay_minutes: 3   # 转存成功后等 3 分钟再删源文件（给 NanShare 队列留余量）
+  # 下面两条防止「删太早、推送/归档没做完」
+  wait_archive: true      # 归档/自动推送、归档/整理 里还有该剧文件时不删
+  quiet_minutes: 20       # 源目录最近 20 分钟内有变动时不删
   require_complete: true  # 未转存的条目要求本地集数齐全才允许删
   # 删除通道：cd2=CD2 gRPC DeleteFile（115 侧进回收站，可恢复）| fuse=挂载 shutil.rmtree（永久，慎用）
   backend: cd2

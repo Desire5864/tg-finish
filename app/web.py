@@ -302,7 +302,8 @@ const CN={watching:'追更中',finished:'已完结',archived:'已转存',cleaned
   tmdb_missing:'TMDB 查询失败',not_finished:'未完结',missing_link:'无领取链接',
   no_share_folder:'未配置分享目录',no_target:'无归档目标',incomplete:'本地集数不全',
   message_ended:'TG 标完结',message_complete:'TG 标完结',auto_failed:'清理失败',no_source:'本地无源可删',
-  link_error:'换取链接异常',not_archived:'未转存不清理',out_of_prefix:'路径不在白名单',not_media_dir:'目录名不合规'};
+  link_error:'换取链接异常',not_archived:'未转存不清理',out_of_prefix:'路径不在白名单',not_media_dir:'目录名不合规',
+  pending_archive:'推送/归档未完成',recent_change:'源目录近期有变动'};
 const cn=s=>{
   if(!s) return '';
   const t=String(s);

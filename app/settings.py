@@ -80,6 +80,12 @@ DEFAULTS = {
         # 自动清理：转存成功、过了缓冲期就删源文件（只处理 archived 条目）
         "auto": True,
         "auto_delay_minutes": 3,
+        "wait_archive": True,         # 推送/整理目录里还有该剧文件时先不删
+        "quiet_minutes": 20,          # 源目录最近 N 分钟有变动先不删
+        "pending_dirs": [
+            "/CloudNAS/CloudDrive/115open/归档/自动推送",
+            "/CloudNAS/CloudDrive/115open/归档/整理",
+        ],
         "require_complete": True,
         # 删除通道：cd2=走 CD2 gRPC DeleteFile（115 侧进回收站，可恢复）；
         # fuse=挂载点 shutil.rmtree（永久删除，慎用）

@@ -353,9 +353,12 @@ class Pipeline:
                 results = res.get("results") or []
                 out.append({"tmdb_id": tid, "title": r.get("title"), "results": results})
                 if not results:
-                    # 区分「本地没有目录」和「有目录但集数不全」，否则页面都显示成「无源可清」
                     rej = (res.get("plan") or {}).get("rejected") or []
                     reasons = [str(x.get("reason")) for x in rej]
+                    if "pending_archive" in reasons or "recent_change" in reasons:
+                        log.info("自动清理等待 tmdb=%s：%s", tid, reasons)
+                        continue
+                    # 区分「本地没有目录」和「有目录但集数不全」，否则页面都显示成「无源可清」
                     note = "incomplete" if "incomplete" in reasons else "no_source"
                     self.store.touch_item(tid, note=note)
                     log.info("自动清理跳过 tmdb=%s：%s %s", tid, note,
@@ -394,6 +397,46 @@ class Pipeline:
                      sum(1 for x in out if x["state"] == "gone"))
         return out
 
+    def _pending_archive(self, tmdb_id):
+        """推送/整理目录里是否还有这部剧的文件（上游还没归档完）。
+
+        2026-12-15《此刻的生活》：22:56 删源后，00:50 Symedia 又把它从
+        「归档/自动推送」搬了 4 集回「正在热更」——删源太早，和整理抢跑。
+        """
+        dirs = self.cfg["cleanup"].get("pending_dirs") or [
+            "/CloudNAS/CloudDrive/115open/归档/自动推送",
+            "/CloudNAS/CloudDrive/115open/归档/整理",
+        ]
+        tag = "tmdb-%s" % tmdb_id
+        for root in dirs:
+            try:
+                if not os.path.isdir(root):
+                    continue
+                for name in os.listdir(root):
+                    if tag in name:
+                        return name
+            except OSError:
+                continue
+        return ""
+
+    @staticmethod
+    def _dir_recent(path, minutes):
+        """源目录最近 N 分钟内是否还有变化（新文件/改时间）。"""
+        import time as _t
+        cutoff = _t.time() - int(minutes) * 60
+        try:
+            if os.stat(path).st_mtime > cutoff:
+                return True
+            for name in os.listdir(path):
+                try:
+                    if os.stat(os.path.join(path, name)).st_mtime > cutoff:
+                        return True
+                except OSError:
+                    pass
+        except OSError:
+            return False
+        return False
+
     def cleanup_plan(self, tmdb_ids):
         paths, skipped = [], []
         ccfg = self.cfg["cleanup"]
@@ -410,6 +453,19 @@ class Pipeline:
                                 "state": item.get("state")})
                 continue
             lib = self.store.find_library(tid)
+            # 保护一：推送/整理目录里还有该剧文件 → 上游没推完，先不删
+            if lib and ccfg.get("wait_archive", True):
+                pend = self._pending_archive(tid)
+                if pend:
+                    skipped.append({"path": lib[0]["path"], "reason": "pending_archive",
+                                    "pending": pend})
+                    continue
+            # 保护二：源目录最近 N 分钟有变动 → 可能还在整理，先不删
+            quiet = int(ccfg.get("quiet_minutes", 20) or 0)
+            if lib and quiet and self._dir_recent(lib[0]["path"], quiet):
+                skipped.append({"path": lib[0]["path"], "reason": "recent_change",
+                                "minutes": quiet})
+                continue
             # 已转存成功（有完整分享）时不再要求本地集数齐全：
             # 本地缺集的反而是不完整副本，留着只占空间。
             # 未转存的（finished）仍要求集数齐全，避免把不完整的当完整的删。
