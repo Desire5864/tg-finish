@@ -206,7 +206,11 @@ class Store:
         return [dict(r) for r in self._q(
             "SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL "
             "AND archived_at <= datetime('now', ?) "
-            "AND (note IS NULL OR (note NOT LIKE '%auto_failed%' AND note NOT LIKE '%no_source%')) "
+            "AND (note IS NULL OR (note NOT LIKE '%auto_failed%' "
+            # no_source 是「当时库索引还没扫到」写的，等索引出现后必须允许重试；
+            # 否则《苏东坡》《此刻的生活》这类会被永久跳过
+            "  AND (note NOT LIKE '%no_source%' "
+            "       OR EXISTS(SELECT 1 FROM library_cache lc WHERE lc.tmdb_id=items.tmdb_id)))) "
             "ORDER BY archived_at", ("-%d minutes" % int(minutes),))]
 
     def get_item(self, tmdb_id):

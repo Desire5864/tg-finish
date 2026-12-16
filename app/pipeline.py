@@ -414,7 +414,15 @@ class Pipeline:
                     continue
                 for name in os.listdir(root):
                     if tag in name:
-                        return name
+                        p = os.path.join(root, name)
+                        if os.path.isdir(p):
+                            # 空目录不算「待处理」：《疾风劲草》删完后
+                            # 归档/自动推送 里只剩空壳目录，把清理一直挡住
+                            for _dp, _dn, fs in os.walk(p):
+                                if fs:
+                                    return name
+                        else:
+                            return name
             except OSError:
                 continue
         return ""
