@@ -79,7 +79,7 @@ DEFAULTS = {
         "require_archived": True,
         # 自动清理：转存成功、过了缓冲期就删源文件（只处理 archived 条目）
         "auto": True,
-        "auto_delay_minutes": 3,
+        "auto_delay_minutes": 120,
         "wait_archive": True,         # 推送/整理目录里还有该剧文件时先不删
         "quiet_minutes": 20,          # 源目录最近 N 分钟有变动先不删
         "pending_dirs": [

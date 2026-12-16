@@ -106,7 +106,7 @@ cleanup:
   # 自动清理：转存成功、过了缓冲期就自动删源文件（连带 Symedia 的 strm）
   # 只处理 archived 状态的条目；目录名必须是「名称 (年份) {tmdb-ID}」
   auto: true
-  auto_delay_minutes: 3   # 转存成功后等 3 分钟再删源文件（给 NanShare 队列留余量）
+  auto_delay_minutes: 120 # 转存/分享入库后等 2 小时再删源文件，给 Symedia 整理留足时间
   # 下面两条防止「删太早、推送/归档没做完」
   wait_archive: true      # 归档/自动推送、归档/整理 里还有该剧文件时不删
   quiet_minutes: 20       # 源目录最近 20 分钟内有变动时不删

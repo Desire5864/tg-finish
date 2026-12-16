@@ -236,13 +236,13 @@ cleanup:
 
 ## 9. 清理源文件与记录
 
-**清理**：默认自动。转存成功、过 3 分钟缓冲期后，`archived` 状态的条目会被自动删除网盘源文件。
+**清理**：默认自动。转存/分享入库成功、过 2 小时缓冲期后，`archived` 状态的条目会被自动删除网盘源文件。
 状态页「完结判定」里仍保留「清理」按钮可手动立即删。
 
 ```yaml
 cleanup:
   auto: true                 # 关掉就只留手动按钮
-  auto_delay_minutes: 3      # 缓冲期：给 NanShare 转存队列留余量
+  auto_delay_minutes: 120    # 缓冲期：给 NanShare 转存与 Symedia 整理留余量
   require_archived: true     # 只删已转存的，未转存的一律不碰
   backend: cd2               # CD2 gRPC DeleteFile → 115 回收站，可恢复
 ```
@@ -254,7 +254,7 @@ cleanup:
   对 115 不适用），删完网盘空间释放且可恢复
 - **本地 strm 不归本程序删**：CD2 已配置「通知 Symedia」，删除源文件后 SA 侧同步移除对应
   strm 目录。`cleanup.strm_roots` 只在清理计划里提示会同步删哪些目录，程序不执行删除
-- 实测：`不为人知的故事 (2026) {tmdb-292044}` 21 集 95.79GB → 转存再分享成功 → 3 分钟后删除源文件，
+- 实测：`不为人知的故事 (2026) {tmdb-292044}` 21 集 95.79GB → 转存再分享成功 → 缓冲期（现为 2 小时）后删除源文件，
   条目状态变 `cleaned`
 
 **删除走哪条路**：`cleanup.backend`
