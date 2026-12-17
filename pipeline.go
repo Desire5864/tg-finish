@@ -93,6 +93,11 @@ func (p *Pipeline) HandleMessage(rec MsgRec, skipJudge bool) *Parsed {
 	}
 	tmdbID := asInt(parsed.TmdbID)
 	cat := asStr(parsed.Category)
+	// 纪录片只收剧集：频道里 [电影]（或 TMDB 指向 /movie/）即使分类标了「纪录片」也不要
+	if cat == "纪录片" && parsed.IsMovie {
+		p.logAction("category_skip", tmdbID, "", "分类=纪录片 但消息是电影（纪录片只要剧集）", "skipped")
+		return parsed
+	}
 	inc := p.Cfg.Finish.IncludeCategories
 	exc := p.Cfg.Finish.ExcludeCategories
 	var bad []string
@@ -178,6 +183,9 @@ func (p *Pipeline) allowedCategory(msg map[string]any) (bool, string) {
 	if containsStr(exc, cat) {
 		return false, "category_blocked:" + cat
 	}
+	if cat == "纪录片" && rawLooksMovie(asStr(msg["raw"])) {
+		return false, "documentary_movie"
+	}
 	return true, "ok"
 }
 
@@ -185,8 +193,23 @@ func rowToMsg(row map[string]any) map[string]any {
 	return map[string]any{
 		"state": row["state"], "episode_end": row["episode_end"], "category": row["category"],
 		"genres": row["genres"], "link": row["link"], "password": row["password"],
-		"bot_ref": row["bot_ref"], "channel_bot": row["channel_bot"],
+		"bot_ref": row["bot_ref"], "channel_bot": row["channel_bot"], "raw": row["raw"],
 	}
+}
+
+// rawLooksMovie 从消息原文判断是不是电影（gimy 格式首行 [电影]，或 TMDB 链接带 /movie/）。
+func rawLooksMovie(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" {
+			continue
+		}
+		if strings.HasPrefix(l, "[电影]") {
+			return true
+		}
+		break
+	}
+	return reMovieURL.MatchString(raw)
 }
 
 func (p *Pipeline) Judge(tmdbID int64, trigger string, msg map[string]any) map[string]any {

@@ -20,6 +20,7 @@ var (
 	reGimySize  = regexp.MustCompile(`(?im)大\s*小\s*[:：]\s*([\d.]+\s*[KMGT]B)`)
 	reGimyFiles = regexp.MustCompile(`文\s*件\s*[:：]\s*(\d+)\s*个`)
 	reGimyScore = regexp.MustCompile(`(?m)评\s*分\s*[:：]\s*(\d+(?:\.\d+)?)`)
+	reMovieURL  = regexp.MustCompile(`themoviedb\.org/movie/\d+`)
 
 	reStateMark = regexp.MustCompile(`[·・]\s*完结|^完结\s*$`)
 	reBotLink   = regexp.MustCompile(`^https?://t\.me/([A-Za-z0-9_]+)\?(?:.*&)?start=([A-Za-z0-9_\-]+)`)
@@ -52,6 +53,7 @@ func parseGimy(lines []string, out *Parsed) bool {
 		out.Year = int64(y)
 	}
 	kind := m[1]
+	out.Kind = kind
 
 	specDone := false
 	for _, line := range lines[1:minInt(4, len(lines))] {
@@ -84,6 +86,10 @@ func parseGimy(lines []string, out *Parsed) bool {
 	}
 
 	full := strings.Join(lines, "\n")
+	// 电影判定：[电影] 类型，或 TMDB 链接指向 /movie/
+	if kind == "电影" || reMovieURL.MatchString(full) {
+		out.IsMovie = true
+	}
 	if mc := reGimyCat.FindStringSubmatch(full); mc != nil {
 		out.Category = cleanStr(mc[1])
 	} else if kind == "纪录片" {
@@ -134,6 +140,8 @@ func parseGimy(lines []string, out *Parsed) bool {
 }
 
 type Parsed struct {
+	Kind       string
+	IsMovie    bool
 	Category   any
 	Title      any
 	Year       any

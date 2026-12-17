@@ -274,3 +274,38 @@ func TestJudgeFinished(t *testing.T) {
 		t.Fatalf("TMDB 未完结且无消息标记不应完结: %s", reason)
 	}
 }
+
+func TestDocumentaryOnlySeries(t *testing.T) {
+	sample := "[电影]：5 - 名为“岚”的时间 (2026)\n4K Amazon WEB-DL HDR10 EAC3 2.0\n文件：1 个 ｜ 大小：11.66 GiB\n备注：内封简｜繁\n\n📂 分类：纪录片\n🎭 类型：纪录,音乐\n🍿 TMDB ID：1761050 (https://www.themoviedb.org/movie/1761050)\n⭐️ 评分：10.0"
+	p := parseMessage(sample)
+	if p == nil {
+		t.Fatal("样例未解析")
+	}
+	if !p.IsMovie || asStr(p.Category) != "纪录片" || asInt(p.TmdbID) != 1761050 {
+		t.Fatalf("电影标记/分类/ID 错误: %+v", p)
+	}
+	tmp := t.TempDir()
+	st, _ := OpenStore(filepath.Join(tmp, "state.db"))
+	defer st.Close()
+	cfg := testConfig()
+	cfg.Finish.IncludeCategories = []string{"纪录片"}
+	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
+		NewCleaner(cfg.Cleanup, func(s string) bool { return parseDirName(filepath.Base(s)) != nil }))
+	pipe.HandleMessage(MsgRec{ChannelID: -1001, MsgID: 1, Text: sample, Bot: "gimy115_user_bot"}, false)
+	if len(st.ListItems(10)) != 0 {
+		t.Fatalf("纪录片电影不应生成条目: %v", st.ListItems(10))
+	}
+	// 判定闸同样拦住纪录片电影（即使消息标了完结）
+	if ok, why := pipe.allowedCategory(map[string]any{"category": "纪录片", "raw": sample + "\nS01E01 · 完结"}); ok || why != "documentary_movie" {
+		t.Fatalf("判定闸未拦住: %v %v", ok, why)
+	}
+	if ok, why := pipe.allowedCategory(map[string]any{"category": "纪录片", "raw": "[纪录片]：某纪录剧集 (2026)\nS01E01-E06 · 完结\n📂 分类：纪录片"}); !ok || why != "ok" {
+		t.Fatalf("纪录片剧集被误拦: %v %v", ok, why)
+	}
+	// 真正的纪录片剧集仍然通过
+	tvMsg := "[纪录片]：某纪录剧集 (2026)\nS01E01-E06 · 完结\n4K WEB-DL\n📂 分类：纪录片\n🍿 TMDB ID：123456"
+	p2 := parseMessage(tvMsg)
+	if p2 == nil || p2.IsMovie || asStr(p2.State) != "完结" {
+		t.Fatalf("纪录片剧集解析错误: %+v", p2)
+	}
+}

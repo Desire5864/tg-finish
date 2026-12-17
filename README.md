@@ -10,6 +10,7 @@
 - **以 TG 完结频道为准**：消息标「完结」即认完结（`message_ended`）；TMDB status 常滞后，只作证据。
 - **集数以 Emby 为准**：按 TMDB id 匹配 Series → 取剧集 → 校验 strm 文件真实存在；取不到才回落目录计数。
 - **分类/类型闸**：`finish.include_categories` 白名单、`exclude_genres` 黑名单；定时/手动判定同样过闸。
+- **纪录片只收剧集**：消息首行 `[电影]` 或 TMDB 链接为 `/movie/` 的「纪录片」直接跳过（入库消息但不建条目，判定闸返回 `documentary_movie`）。
 - **转存再分享**：`transfer.strategy: reshare`，调 NanShare `/api/strm/share/submit`；本地已有副本也照样执行（`always_reshare`）。
 - **删源**：`cleanup.auto_delay_minutes: 120`（转存入库后等 2 小时），走 CD2 `DeleteFile`（115 回收站可恢复）；CD2 未就绪/失败时保留源文件，不回退永久删除。
 - **两道等待保护**：`归档/自动推送`、`归档/整理` 里还有该剧文件（`wait_archive`），或源目录 20 分钟内有变动（`quiet_minutes`）→ 先不删。
