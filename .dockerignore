@@ -1,0 +1,11 @@
+.git
+data
+secret.env
+*.session
+*.db
+*.db-wal
+*.db-shm
+*.exe
+*.bak
+tmpgotest
+.workbuddy

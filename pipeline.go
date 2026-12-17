@@ -1,0 +1,715 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type MsgRec struct {
+	ChannelID int64
+	MsgID     int64
+	MsgDate   string
+	Text      string
+	Buttons   [][]Button
+	Bot       string
+}
+
+type Pipeline struct {
+	Cfg         Config
+	Store       *Store
+	TMDB        *TMDB
+	Adapter     Adapter
+	Cleaner     *Cleaner
+	Emby        *EmbyClient
+	Notifier    func(string)
+	LinkResolve func(botRef string, tmdbID int64, title string) (string, string)
+	lock        sync.Mutex
+}
+
+func NewPipeline(cfg Config, store *Store, tmdb *TMDB, adapter Adapter, cleaner *Cleaner) *Pipeline {
+	return &Pipeline{
+		Cfg: cfg, Store: store, TMDB: tmdb, Adapter: adapter, Cleaner: cleaner,
+		Emby: NewEmbyClient(cfg.Library),
+	}
+}
+
+func jsonStr(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
+}
+
+func (p *Pipeline) logAction(kind string, tmdbID any, target, detail, result string) {
+	p.Store.LogAction(kind, tmdbID, target, detail, result)
+}
+
+func (p *Pipeline) anyTouch(tmdbID int64, fields map[string]any) {
+	p.Store.TouchItem(tmdbID, fields)
+}
+
+// handleMessage rec: channel_id, msg_id, msg_date, text, buttons
+func (p *Pipeline) HandleMessage(rec MsgRec, skipJudge bool) *Parsed {
+	parsed := parseMessage(rec.Text)
+	if parsed == nil {
+		return nil
+	}
+	kind, val := extractLink(rec.Buttons)
+	var link, pw, botRef string
+	if kind == "url" {
+		link, pw = splitPassword(normalizeLink(val))
+	} else if kind == "bot" {
+		botRef = val
+	}
+	var botRefAny any
+	if botRef != "" {
+		botRefAny = botRef
+	}
+	linkAny := any(nil)
+	pwAny := any(nil)
+	if link != "" {
+		linkAny = link
+	}
+	if pw != "" {
+		pwAny = pw
+	}
+	p.Store.UpsertMessage(ParsedMsg{
+		ChannelID: rec.ChannelID, MsgID: rec.MsgID, MsgDate: rec.MsgDate,
+		Category: parsed.Category, Title: parsed.Title, Year: parsed.Year, TmdbID: parsed.TmdbID,
+		Season: parsed.Season, Episode: parsed.Episode, EpisodeEnd: parsed.EpisodeEnd,
+		Files: parsed.Files, Genres: parsed.Genres, State: parsed.State, Spec: parsed.Spec,
+		SizeText: parsed.SizeText, Score: parsed.Score, Link: linkAny, Password: pwAny,
+		BotRef: botRefAny, ChannelBot: rec.Bot, Raw: parsed.Raw,
+	})
+	if asInt(parsed.TmdbID) == 0 {
+		return parsed
+	}
+	tmdbID := asInt(parsed.TmdbID)
+	cat := asStr(parsed.Category)
+	inc := p.Cfg.Finish.IncludeCategories
+	exc := p.Cfg.Finish.ExcludeCategories
+	var bad []string
+	for _, g := range parsed.Genres {
+		for _, gx := range p.Cfg.Finish.ExcludeGenres {
+			if g == gx {
+				bad = append(bad, g)
+			}
+		}
+	}
+	if len(bad) > 0 {
+		p.logAction("genre_skip", tmdbID, "", fmt.Sprintf("分类=%s 类型=%v（命中黑名单 %v）", cat, parsed.Genres, bad), "skipped")
+		return parsed
+	}
+	if (len(inc) > 0 && !containsStr(inc, cat)) || containsStr(exc, cat) {
+		p.logAction("category_skip", tmdbID, "", fmt.Sprintf("分类=%s（白名单=%v 黑名单=%v）", cat, inc, exc), "skipped")
+		return parsed
+	}
+	lib := p.Store.FindLibrary(tmdbID)
+	localPath := ""
+	if len(lib) > 0 {
+		localPath = asStr(lib[0]["path"])
+	}
+	p.anyTouch(tmdbID, map[string]any{
+		"title": parsed.Title, "year": parsed.Year, "category": parsed.Category, "local_path": localPath,
+	})
+	if !skipJudge && parsed.State != nil && strings.Contains(asStr(parsed.State), "完结") {
+		p.Judge(tmdbID, "message", nil)
+	}
+	return parsed
+}
+
+func containsStr(arr []string, s string) bool {
+	for _, x := range arr {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func msgGenres(msg map[string]any) []string {
+	if msg == nil {
+		return nil
+	}
+	switch g := msg["genres"].(type) {
+	case []string:
+		return g
+	case []any:
+		out := []string{}
+		for _, x := range g {
+			out = append(out, asStr(x))
+		}
+		return out
+	case string:
+		var out []string
+		_ = json.Unmarshal([]byte(g), &out)
+		return out
+	}
+	return nil
+}
+
+// allowedCategory 分类/类型闸。
+func (p *Pipeline) allowedCategory(msg map[string]any) (bool, string) {
+	if msg == nil {
+		return false, "no_message"
+	}
+	cat := asStr(msg["category"])
+	inc := p.Cfg.Finish.IncludeCategories
+	exc := p.Cfg.Finish.ExcludeCategories
+	var bad []string
+	for _, g := range msgGenres(msg) {
+		if containsStr(p.Cfg.Finish.ExcludeGenres, g) {
+			bad = append(bad, g)
+		}
+	}
+	if len(bad) > 0 {
+		return false, "genre:" + strings.Join(bad, ",")
+	}
+	if len(inc) > 0 && !containsStr(inc, cat) {
+		return false, "category:" + cat
+	}
+	if containsStr(exc, cat) {
+		return false, "category_blocked:" + cat
+	}
+	return true, "ok"
+}
+
+func rowToMsg(row map[string]any) map[string]any {
+	return map[string]any{
+		"state": row["state"], "episode_end": row["episode_end"], "category": row["category"],
+		"genres": row["genres"], "link": row["link"], "password": row["password"],
+		"bot_ref": row["bot_ref"], "channel_bot": row["channel_bot"],
+	}
+}
+
+func (p *Pipeline) Judge(tmdbID int64, trigger string, msg map[string]any) map[string]any {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	if msg == nil {
+		row := p.Store.LatestFinishedMessage(tmdbID)
+		if row != nil {
+			msg = rowToMsg(row)
+		}
+	}
+	ok, why := p.allowedCategory(msg)
+	if !ok {
+		p.logAction("judge_skip", tmdbID, "", fmt.Sprintf("分类=%s | %s", asStr(msg["category"]), why), "skipped")
+		return map[string]any{"tmdb_id": tmdbID, "finished": false, "reason": "filtered:" + why, "actions": []any{}}
+	}
+	return p.judgeLocked(tmdbID, trigger, msg)
+}
+
+func (p *Pipeline) judgeLocked(tmdbID int64, trigger string, msg map[string]any) map[string]any {
+	item := p.Store.GetItem(tmdbID)
+	if item == nil {
+		item = map[string]any{}
+	}
+	lib := p.Store.FindLibrary(tmdbID)
+	localPath := ""
+	localHot := int64(0)
+	var localEps *int64
+	if len(lib) > 0 {
+		top := []map[string]any{}
+		for _, r := range lib {
+			if asInt(r["is_hot"]) != 0 {
+				top = append(top, r)
+			}
+		}
+		if len(top) == 0 {
+			top = lib
+		}
+		localPath = asStr(top[0]["path"])
+		localHot = asInt(top[0]["is_hot"])
+		cnt := countEpisodes(localPath)["episodes"]
+		v := int64(cnt)
+		localEps = &v
+	}
+	if es := p.Emby.episodeStat(tmdbID, asStr(item["title"])); es != nil && es.Valid > 0 {
+		v := int64(es.Valid)
+		localEps = &v
+	}
+	info, err := p.TMDB.TV(tmdbID)
+	if err != nil {
+		log.Printf("WARN pipeline | TMDB 查询失败 tmdb=%d: %v", tmdbID, err)
+		info = nil
+	}
+	stateStr := asStr(msg["state"])
+	msgEnded := msg != nil && stateStr != "" && strings.Contains(stateStr, "完结")
+	var msgEps *int64
+	if msg != nil && msg["episode_end"] != nil {
+		v := asInt(msg["episode_end"])
+		if v != 0 {
+			msgEps = &v
+		}
+	}
+	finished, reason, evidence := judgeFinished(info, localEps, p.Cfg.Finish, msgEnded, msgEps)
+	evidence["trigger"] = trigger
+	var lp any
+	if localPath != "" {
+		lp = localPath
+	}
+	evidence["local_path"] = lp
+	evidence["local_hot"] = localHot != 0
+	if localEps != nil {
+		evidence["local_episodes"] = *localEps
+	} else {
+		evidence["local_episodes"] = nil
+	}
+	title := asStr(item["title"])
+	if info != nil && info.Title != "" {
+		title = info.Title
+	}
+	result := map[string]any{
+		"tmdb_id": tmdbID, "title": title, "category": item["category"],
+		"finished": finished, "reason": reason, "evidence": evidence, "actions": []any{},
+	}
+	detail := reason + " | " + jsonStr(evidence)
+	if !finished {
+		p.logAction("judge", tmdbID, "", detail, "not_finished")
+		return result
+	}
+	p.anyTouch(tmdbID, map[string]any{"state": "finished", "finished_at": "now", "note": reason, "local_path": localPath})
+	p.logAction("judge", tmdbID, "", detail, "finished")
+
+	if p.Cfg.Finish.AlwaysReshare || localPath == "" {
+		tr := p.planTransfer(tmdbID, item, msg)
+		result["actions"] = append(result["actions"].([]any), tr)
+		if ok, _ := tr["ok"].(bool); ok && tr["dry_run"] != true {
+			p.anyTouch(tmdbID, map[string]any{"state": "archived", "archived_at": "now"})
+		}
+	}
+	if p.Notifier != nil && p.Cfg.Notify.OnFinish {
+		p.Notifier(p.finishText(result))
+	}
+	return result
+}
+
+func (p *Pipeline) targetFor(item map[string]any) string {
+	return targetPath(p.Cfg.Library.Root, asStr(item["category"]), p.Cfg.Library.CategoryMap,
+		asStr(item["title"]), asInt(item["year"]), asInt(item["tmdb_id"]))
+}
+
+func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[string]any) map[string]any {
+	if msg == nil {
+		row := p.Store.LatestFinishedMessage(tmdbID)
+		if row != nil {
+			msg = rowToMsg(row)
+		}
+	}
+	var link, pw string
+	if msg != nil {
+		link = asStr(msg["link"])
+		pw = asStr(msg["password"])
+	}
+	botRef := ""
+	if msg != nil {
+		botRef = asStr(msg["bot_ref"])
+	}
+	if link == "" && msg != nil && botRef != "" && p.LinkResolve != nil {
+		forced := asStr(msg["channel_bot"])
+		if forced != "" {
+			parts := strings.SplitN(botRef, "|", 2)
+			start := ""
+			if len(parts) > 1 {
+				start = parts[1]
+			}
+			botRef = forced + "|" + start
+		}
+		l, pp := p.LinkResolve(botRef, tmdbID, asStr(item["title"]))
+		link, pw = l, pp
+	}
+	if msg == nil || link == "" {
+		p.logAction("transfer_plan", tmdbID, "", "无 115 链接", "missing_link")
+		return map[string]any{"kind": "transfer", "ok": false, "reason": "missing_link"}
+	}
+	target := p.targetFor(item)
+	rel := ""
+	if target != "" {
+		if r, err := filepath.Rel(p.Cfg.Library.Root, target); err == nil {
+			rel = strings.ReplaceAll(r, "\\", "/")
+		}
+	}
+	strategy := strings.ToLower(p.Cfg.Transfer.Strategy)
+	if strategy == "" {
+		strategy = "reshare"
+	}
+	shareIndex := -1
+	shareNote := ""
+	if strategy == "reshare" {
+		idx, note := p.Adapter.ResolveShareIndex(asStr(item["category"]))
+		shareIndex, shareNote = idx, note
+	}
+	if p.Cfg.Transfer.DryRun || !p.Cfg.Transfer.Enabled {
+		tgt := rel
+		if tgt == "" {
+			tgt = target
+		}
+		p.logAction("transfer_plan", tmdbID, tgt, fmt.Sprintf("%s | strategy=%s | %s", link, strategy, shareNote), "dry_run")
+		return map[string]any{
+			"kind": "transfer", "ok": true, "dry_run": true, "strategy": strategy,
+			"link": link, "password": pw, "target": target, "target_rel": rel,
+			"share_index": shareIndex, "share_note": shareNote,
+		}
+	}
+	if strategy == "reshare" {
+		if shareIndex < 0 {
+			p.logAction("transfer", tmdbID, "", shareNote, "no_share_folder")
+			return map[string]any{"kind": "transfer", "ok": false, "reason": "no_share_folder", "detail": shareNote}
+		}
+		r := p.Adapter.SubmitShareStrm(link, true, shareIndex)
+		p.logAction("reshare", tmdbID, shareNote, fmt.Sprintf("%s -> %s", link, r.Code), boolStr(r.OK))
+		if r.OK {
+			u := link
+			p.Store.SetShare(tmdbID, &u, nil, nil, nil, nil)
+		}
+		return map[string]any{
+			"kind": "reshare", "ok": r.OK, "code": r.Code, "detail": r.Detail,
+			"target": target, "target_rel": rel, "share_index": shareIndex, "share_note": shareNote,
+		}
+	}
+	if rel == "" {
+		p.logAction("transfer", tmdbID, "", "无法推导目标目录（分类未映射）", "no_target")
+		return map[string]any{"kind": "transfer", "ok": false, "reason": "no_target"}
+	}
+	r := p.Adapter.TransferShare(link, pw, rel)
+	p.logAction("transfer", tmdbID, rel, fmt.Sprintf("%s -> %s", link, r.Code), boolStr(r.OK))
+	return map[string]any{
+		"kind": "transfer", "ok": r.OK, "code": r.Code, "detail": r.Detail,
+		"target": target, "target_rel": rel,
+	}
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "True"
+	}
+	return "False"
+}
+
+func (p *Pipeline) finishText(r map[string]any) string {
+	ev, _ := r["evidence"].(map[string]any)
+	lp := asStr(ev["local_path"])
+	if lp == "" {
+		lp = "无"
+	}
+	var kinds []string
+	if arr, ok := r["actions"].([]any); ok {
+		for _, a := range arr {
+			if m, ok := a.(map[string]any); ok {
+				kinds = append(kinds, asStr(m["kind"]))
+			}
+		}
+	}
+	act := strings.Join(kinds, "；")
+	if act == "" {
+		act = "无"
+	}
+	return fmt.Sprintf("完结：%s（tmdb-%v）\n分类：%s\n判定：%s | TMDB=%v 集数=%v 本地=%v\n本地路径：%s\n动作：%s",
+		r["title"], r["tmdb_id"], asStr(r["category"]), r["reason"], ev["status"],
+		ev["tmdb_episodes"], ev["local_episodes"], lp, act)
+}
+
+func (p *Pipeline) CategoryMapInfo() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	seen := map[string]bool{}
+	for cat := range p.Cfg.Transfer.ShareFolderMap {
+		seen[cat] = true
+	}
+	for cat := range p.Cfg.Library.CategoryMap {
+		seen[cat] = true
+	}
+	for cat := range seen {
+		info := map[string]string{
+			"share_dir":  p.Cfg.Transfer.ShareFolderMap[cat],
+			"share_path": "",
+			"local_dir":  p.Cfg.Library.CategoryMap[cat],
+		}
+		if info["share_dir"] != "" {
+			if idx, _ := p.Adapter.ResolveShareIndex(cat); idx >= 0 {
+				folders := p.Adapter.ShareFolders()
+				if idx < len(folders) {
+					info["share_path"] = asStr(folders[idx]["path"])
+				}
+			}
+		}
+		out[cat] = info
+	}
+	return out
+}
+
+func (p *Pipeline) RescanLibrary() int {
+	rows := scanLibrary(p.Cfg.Library.Root, p.Cfg.Library.HotDir)
+	before := 0
+	if rs := p.Store.query("SELECT COUNT(*) AS n FROM library_cache"); len(rs) > 0 {
+		before = int(asInt(rs[0]["n"]))
+	}
+	p.Store.ReplaceLibrary(rows)
+	if len(rows) != before {
+		p.logAction("library_scan", nil, "", fmt.Sprintf("%d -> %d 个条目", before, len(rows)), "ok")
+	}
+	log.Printf("INFO pipeline | 本地库扫描完成：%d 条（上次 %d）", len(rows), before)
+	return len(rows)
+}
+
+func (p *Pipeline) CheckHotItems(limit int) []map[string]any {
+	items := p.Store.ListItems(limit)
+	out := []map[string]any{}
+	for _, it := range items {
+		if asStr(it["state"]) == "watching" {
+			out = append(out, p.Judge(asInt(it["tmdb_id"]), "scheduled", nil))
+		}
+	}
+	return out
+}
+
+func (p *Pipeline) CleanupExecute(tmdbIDs []int64) map[string]any {
+	plan := p.cleanupPlan(tmdbIDs)
+	accepted, _ := plan["accepted"].([]map[string]any)
+	results := p.Cleaner.Execute(accepted)
+	for _, r := range results {
+		tid := asInt(r["tmdb_id"])
+		var tidAny any
+		if tid != 0 {
+			tidAny = tid
+		}
+		p.logAction("cleanup", tidAny, asStr(r["path"]), fmt.Sprintf("%s | %s", asStr(r["size"]), asStr(r["result"])), "ok")
+		if asStr(r["result"]) == "deleted" && tid != 0 {
+			p.anyTouch(tid, map[string]any{"state": "cleaned", "cleaned_at": "now"})
+		}
+	}
+	return map[string]any{"plan": plan, "results": results}
+}
+
+func (p *Pipeline) AutoCleanup() []map[string]any {
+	if !p.Cfg.Cleanup.Auto {
+		return nil
+	}
+	minutes := p.Cfg.Cleanup.AutoDelayMinutes
+	rows := p.Store.ArchivedBefore(minutes)
+	if len(rows) == 0 {
+		return nil
+	}
+	out := []map[string]any{}
+	for _, r := range rows {
+		tid := asInt(r["tmdb_id"])
+		res := p.CleanupExecute([]int64{tid})
+		results, _ := res["results"].([]map[string]any)
+		out = append(out, map[string]any{"tmdb_id": tid, "title": r["title"], "results": results})
+		if len(results) == 0 {
+			plan, _ := res["plan"].(map[string]any)
+			rej, _ := plan["rejected"].([]map[string]any)
+			reasons := []string{}
+			for _, x := range rej {
+				reasons = append(reasons, asStr(x["reason"]))
+			}
+			if containsStr(reasons, "pending_archive") || containsStr(reasons, "recent_change") {
+				log.Printf("INFO pipeline | 自动清理等待 tmdb=%d：%v", tid, reasons)
+				continue
+			}
+			note := "no_source"
+			if containsStr(reasons, "incomplete") {
+				note = "incomplete"
+			}
+			p.anyTouch(tid, map[string]any{"note": note})
+			log.Printf("INFO pipeline | 自动清理跳过 tmdb=%d：%s", tid, note)
+			continue
+		}
+		log.Printf("INFO pipeline | 自动清理 tmdb=%d %v", tid, r["title"])
+		deleted := false
+		for _, x := range results {
+			if asStr(x["result"]) == "deleted" {
+				deleted = true
+			}
+		}
+		if !deleted {
+			vals := []string{}
+			for _, x := range results {
+				vals = append(vals, asStr(x["result"]))
+			}
+			p.anyTouch(tid, map[string]any{"note": "auto_failed:" + truncate(strings.Join(vals, ","), 80)})
+		}
+	}
+	return out
+}
+
+func (p *Pipeline) CheckShares(limit int) []map[string]any {
+	hours := p.Cfg.Transfer.ShareCheckHours
+	if hours <= 0 {
+		hours = 6
+	}
+	rows := p.Store.SharesDue(hours, limit)
+	out := []map[string]any{}
+	gone := 0
+	for _, r := range rows {
+		tid := asInt(r["tmdb_id"])
+		state, detail, meta := checkShare(asStr(r["share_url"]))
+		p.Store.SetShare(tid, nil, &state, &detail, &meta.Expire, &meta.Vio)
+		out = append(out, map[string]any{
+			"tmdb_id": tid, "state": state, "detail": detail, "expire": meta.Expire, "vio": meta.Vio,
+		})
+		if state == "gone" {
+			gone++
+			log.Printf("WARN pipeline | 分享失效 tmdb=%d %v：%s", tid, r["title"], detail)
+		} else if meta.Vio != 0 {
+			log.Printf("WARN pipeline | 分享含违规文件 tmdb=%d %v（到期 %s）", tid, r["title"], meta.Expire)
+		}
+		time.Sleep(1200 * time.Millisecond)
+	}
+	if len(out) > 0 {
+		log.Printf("INFO pipeline | 分享巡检完成：%d 条，失效 %d", len(out), gone)
+	}
+	return out
+}
+
+// pendingArchive 推送/整理目录里是否还有这部剧的文件（上游还没归档完）。
+func (p *Pipeline) pendingArchive(tmdbID int64) string {
+	dirs := p.Cfg.Cleanup.PendingDirs
+	if len(dirs) == 0 {
+		dirs = []string{
+			"/CloudNAS/CloudDrive/115open/归档/自动推送",
+			"/CloudNAS/CloudDrive/115open/归档/整理",
+		}
+	}
+	tag := fmt.Sprintf("tmdb-%d", tmdbID)
+	for _, root := range dirs {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.Contains(name, tag) {
+				continue
+			}
+			pp := filepath.Join(root, name)
+			fi, err := os.Stat(pp)
+			if err != nil {
+				continue
+			}
+			if fi.IsDir() {
+				hasFile := false
+				filepath.WalkDir(pp, func(x string, d os.DirEntry, err error) error {
+					if err != nil {
+						return nil
+					}
+					if !d.IsDir() {
+						hasFile = true
+						return filepath.SkipAll
+					}
+					return nil
+				})
+				if hasFile {
+					return name
+				}
+			} else {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func dirRecent(path string, minutes int) bool {
+	cutoff := float64(time.Now().UnixNano())/1e9 - float64(minutes)*60
+	st, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if float64(st.ModTime().UnixNano())/1e9 > cutoff {
+		return true
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil {
+			if float64(fi.ModTime().UnixNano())/1e9 > cutoff {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *Pipeline) cleanupPlan(tmdbIDs []int64) map[string]any {
+	ccfg := p.Cfg.Cleanup
+	skipped := []map[string]any{}
+	type pathTid struct {
+		path string
+		tid  int64
+	}
+	var entries []pathTid
+	states := []string{"archived", "cleaned"}
+	if !ccfg.RequireArchived {
+		states = append([]string{"finished"}, states...)
+	}
+	for _, tid := range tmdbIDs {
+		item := p.Store.GetItem(tid)
+		if item == nil {
+			item = map[string]any{}
+		}
+		st := asStr(item["state"])
+		if !containsStr(states, st) {
+			sk := item["local_path"]
+			if sk == nil || asStr(sk) == "" {
+				sk = "(无)"
+			}
+			skipped = append(skipped, map[string]any{"path": sk, "reason": "not_archived", "state": item["state"]})
+			continue
+		}
+		lib := p.Store.FindLibrary(tid)
+		if len(lib) > 0 && ccfg.WaitArchive {
+			if pend := p.pendingArchive(tid); pend != "" {
+				skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "pending_archive", "pending": pend})
+				continue
+			}
+		}
+		if len(lib) > 0 && ccfg.QuietMinutes > 0 && dirRecent(asStr(lib[0]["path"]), ccfg.QuietMinutes) {
+			skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "recent_change", "minutes": ccfg.QuietMinutes})
+			continue
+		}
+		archived := st == "archived" || st == "cleaned"
+		if ccfg.RequireComplete && len(lib) > 0 && !archived {
+			var cnt int64
+			if es := p.Emby.episodeStat(tid, asStr(item["title"])); es != nil && es.Valid > 0 {
+				cnt = int64(es.Valid)
+			} else {
+				cnt = int64(countEpisodes(asStr(lib[0]["path"]))["episodes"])
+			}
+			var total int64
+			if info, err := p.TMDB.TV(tid); err == nil && info != nil {
+				total = info.NumberOfEpisodes
+			}
+			if total > 0 && cnt < total {
+				skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "incomplete", "local": cnt, "tmdb": total})
+				continue
+			}
+		}
+		for _, r := range lib {
+			entries = append(entries, pathTid{asStr(r["path"]), tid})
+		}
+	}
+	raw := make([]string, 0, len(entries))
+	tidOf := map[string]int64{}
+	for _, e := range entries {
+		raw = append(raw, e.path)
+		tidOf[e.path] = e.tid
+	}
+	accepted, rejected := p.Cleaner.Plan(raw)
+	for _, item := range accepted {
+		item["tmdb_id"] = tidOf[asStr(item["path"])]
+	}
+	rejected = append(rejected, skipped...)
+	return map[string]any{
+		"accepted": accepted, "rejected": rejected,
+		"dry_run": p.Cleaner.dryRun, "enabled": p.Cleaner.enabled,
+	}
+}

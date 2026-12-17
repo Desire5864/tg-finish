@@ -1,12 +1,13 @@
-__pycache__/
-*.py[cod]
 data/
 secret.env
 *.session
 *.session-journal
+*.telethon.bak
 *.db
 *.db-wal
 *.db-shm
+*.exe
+*.exe~
 .DS_Store
 .idea/
 .vscode/
