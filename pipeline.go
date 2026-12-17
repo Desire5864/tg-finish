@@ -68,6 +68,12 @@ func (p *Pipeline) HandleMessage(rec MsgRec, skipJudge bool) *Parsed {
 	} else if kind == "bot" {
 		botRef = val
 	}
+	// 正文自带 telegra.ph 链接（ed2k 资源页）：直接记成链接，后面按 ed2k 跳过转存
+	if link == "" {
+		if tl := telegraphLink(rec.Text); tl != "" {
+			link = tl
+		}
+	}
 	var botRefAny any
 	if botRef != "" {
 		botRefAny = botRef
@@ -351,6 +357,16 @@ func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[strin
 	if msg == nil || link == "" {
 		p.logAction("transfer_plan", tmdbID, "", "无 115 链接", "missing_link")
 		return map[string]any{"kind": "transfer", "ok": false, "reason": "missing_link"}
+	}
+	// ed2k 类资源（telegra.ph 页面 / ed2k://）不是 115 分享，直接跳过转存并标 skipped。
+	if !is115Share(link) {
+		reason := "not_115_share"
+		if isEd2kLink(link) {
+			reason = "ed2k_skip"
+		}
+		p.logAction("transfer_plan", tmdbID, "", fmt.Sprintf("%s | %s", link, reason), reason)
+		p.anyTouch(tmdbID, map[string]any{"state": "skipped", "note": reason})
+		return map[string]any{"kind": "transfer", "ok": false, "reason": reason, "link": link}
 	}
 	target := p.targetFor(item)
 	rel := ""

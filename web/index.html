@@ -284,7 +284,8 @@ const CN={watching:'追更中',finished:'已完结',archived:'已转存',cleaned
   no_share_folder:'未配置分享目录',no_target:'无归档目标',incomplete:'本地集数不全',
   message_ended:'TG 标完结',message_complete:'TG 标完结',auto_failed:'清理失败',no_source:'本地无源可删',
   link_error:'换取链接异常',not_archived:'未转存不清理',out_of_prefix:'路径不在白名单',not_media_dir:'目录名不合规',
-  pending_archive:'推送/归档未完成',recent_change:'源目录近期有变动'};
+  pending_archive:'推送/归档未完成',recent_change:'源目录近期有变动',
+  ed2k_skip:'ED2K 不转存',not_115_share:'非 115 链接'};
 const cn=s=>{
   if(!s) return '';
   const t=String(s);
@@ -300,14 +301,15 @@ const TOKEN=new URLSearchParams(location.search).get('token')||'';
 const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完结',planned:'已计划',
   dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'无源可删',
   link_error:'换取链接异常',no_share_folder:'未配分享目录',missing_link:'无领取链接',
-  no_target:'无归档目标',no_share_folder:'未配分享目录'};
+  no_target:'无归档目标',no_share_folder:'未配分享目录',ed2k_skip:'仅ED2K',not_115_share:'非115链接'};
 const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
 /* 状态列用的短文案：正常完结叫「已完结」，其余给最短的异常词 */
 const SHORT={incomplete:'集数不全',no_source:'无源',tmdb_missing:'TMDB 失败',
   tmdb_not_ended:'TMDB 更新中',not_finished:'未完结',tmdb_status_ended:'已完结',
   episodes_complete:'已完结',link_error:'取链失败',no_share_folder:'未配目录',
   missing_link:'无领取链接',no_target:'无归档目标',out_of_prefix:'路径越界',
-  not_archived:'未转存',auto_failed:'清理失败'};
+  not_archived:'未转存',auto_failed:'清理失败',
+  ed2k_skip:'仅ED2K',not_115_share:'非115链接',documentary_movie:'纪录片电影'};
 const shortNote=n=>SHORT[String(n??'')]||cn(n);
 /* 动作类型中文化 */
 const KIND={reshare:'转存再分享',transfer:'转存',transfer_plan:'转存计划',judge:'完结判定',

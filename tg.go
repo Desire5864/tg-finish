@@ -687,10 +687,42 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 
 func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, string, bool) {
 	text := m.Message
+	// bot 回复 telegra.ph 页面（ed2k 资源）：只要内容对得上这部剧就返回该链接，由 pipeline 按 ed2k 跳过转存
+	relTitles := []string{}
+	if expectTitle != "" {
+		relTitles = append(relTitles, expectTitle)
+	}
+	if expectTmdb != 0 {
+		relTitles = append(relTitles, fmt.Sprintf("tmdb-%d", expectTmdb))
+	}
+	relevant := func(s string) bool {
+		if len(relTitles) == 0 {
+			return true
+		}
+		for _, t := range relTitles {
+			if strings.Contains(s, t) {
+				return true
+			}
+		}
+		return false
+	}
+	tele := ""
+	for _, e := range m.Entities {
+		if ent, ok := e.(*tg.MessageEntityTextURL); ok && isEd2kLink(ent.URL) {
+			tele = ent.URL
+			break
+		}
+	}
+	if tele == "" && relevant(text) {
+		tele = telegraphLink(text)
+	}
+	if tele != "" && (relevant(text) || relevant(tele)) {
+		return tele, "", true
+	}
 	for _, e := range m.Entities {
 		switch ent := e.(type) {
 		case *tg.MessageEntityTextURL:
-			if ent.URL == "" || !strings.Contains(ent.URL, "115") {
+			if ent.URL == "" || !is115Share(ent.URL) {
 				continue
 			}
 			covered := u16Slice(text, ent.Offset, ent.Length)
@@ -708,7 +740,7 @@ func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, stri
 			return ent.URL, pw, true
 		case *tg.MessageEntityURL:
 			u := u16Slice(text, ent.Offset, ent.Length)
-			if strings.Contains(u, "115") {
+			if is115Share(u) {
 				pw := ""
 				if pm := rePassword.FindStringSubmatch(u); pm != nil {
 					pw = pm[1]

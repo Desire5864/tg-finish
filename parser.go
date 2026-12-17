@@ -21,6 +21,7 @@ var (
 	reGimyFiles = regexp.MustCompile(`文\s*件\s*[:：]\s*(\d+)\s*个`)
 	reGimyScore = regexp.MustCompile(`(?m)评\s*分\s*[:：]\s*(\d+(?:\.\d+)?)`)
 	reMovieURL  = regexp.MustCompile(`themoviedb\.org/movie/\d+`)
+	reTeleURL   = regexp.MustCompile(`(?i)https?://(?:telegra\.ph|telegraph\.ph)/[^\s"'<>，。！？；：、（）【】「」]*`)
 
 	reStateMark = regexp.MustCompile(`[·・]\s*完结|^完结\s*$`)
 	reBotLink   = regexp.MustCompile(`^https?://t\.me/([A-Za-z0-9_]+)\?(?:.*&)?start=([A-Za-z0-9_\-]+)`)
@@ -240,6 +241,29 @@ func parseMessage(text string) *Parsed {
 
 type Button struct{ URL string }
 
+// telegraphLink 取正文里的 telegra.ph 链接（这类页面放的是 ed2k 资源，不是 115 分享）。
+func telegraphLink(text string) string {
+	if m := reTeleURL.FindString(text); m != "" {
+		return m
+	}
+	return ""
+}
+
+// isEd2kLink 判断链接是否 ed2k 类（telegra.ph / telegraph.ph / ed2k://）。
+func isEd2kLink(link string) bool {
+	l := strings.ToLower(strings.TrimSpace(link))
+	if strings.HasPrefix(l, "ed2k://") {
+		return true
+	}
+	return strings.Contains(l, "telegra.ph/") || strings.Contains(l, "telegraph.ph/")
+}
+
+// is115Share 判断链接是否 115 分享短链。
+func is115Share(link string) bool {
+	l := strings.ToLower(link)
+	return strings.Contains(l, "115") && (strings.Contains(l, "/s/") || strings.Contains(l, "share"))
+}
+
 func extractLink(buttons [][]Button) (string, string) {
 	for _, row := range buttons {
 		for _, b := range row {
@@ -248,6 +272,9 @@ func extractLink(buttons [][]Button) (string, string) {
 				continue
 			}
 			if strings.Contains(url, "115") && (strings.Contains(url, "/s/") || strings.Contains(url, "share")) {
+				return "url", url
+			}
+			if isEd2kLink(url) {
 				return "url", url
 			}
 			if m := reBotLink.FindStringSubmatch(url); m != nil {
