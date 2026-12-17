@@ -39,15 +39,26 @@ app_test.go    回归测试（go test ./...）
 
 ## 构建与部署（NAS Docker）
 
+NAS 上多阶段 `DOCKER_BUILDKIT=0 docker build` 会报 `COPY --from=build: No such image`，所以拆成两步：
+
 ```bash
-# NAS 上 BuildKit 构建会因 docker.fnnas.com 401 失败，用旧构建器
+cd /vol1/1000/docker/tg-finish
+
+# 1) 用 golang 镜像编译出 Linux 二进制（模块/构建缓存挂到宿主机复用）
+docker run --rm -v /vol1/1000/docker/tg-finish:/src -w /src \
+  -v /vol1/1000/docker/gomodcache:/go/pkg/mod \
+  -v /vol1/1000/docker/gobuildcache:/root/.cache/go-build \
+  -e GOPROXY=https://goproxy.cn,direct -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 \
+  golang:1.26-alpine sh -c "go build -trimpath -ldflags='-s -w' -o tg-finish-linux ."
+
+# 2) 打运行镜像（Dockerfile 只做 COPY 到 alpine:3.20）
 DOCKER_BUILDKIT=0 docker build -q -t tg-finish:1.0.0 .
 docker compose up -d --force-recreate
 ```
 
 `docker-compose.yml`：`network_mode: host`，挂载 `./data:/data`、`/vol1/1000/CloudNAS:/CloudNAS`、`/vol1/1000/media:/media`、`/vol1/1000/movie_strm/share_strm:/strm:ro`、`/vol1/1000/docker/nanshare/config:/seed:ro`。
 
-镜像多阶段构建：`golang:1.26-alpine` 编译 → `alpine:3.20` 运行时（含 ca-certificates、tzdata）。
+运行时镜像 `alpine:3.20`（含 ca-certificates、tzdata）+ 单个静态二进制；实测约 121MB 镜像、常驻内存约 9MB。
 
 ## 配置
 

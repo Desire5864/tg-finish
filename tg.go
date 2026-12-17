@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
@@ -193,17 +194,27 @@ func migrateTelethonSession(sessPath string) error {
 		return err
 	}
 	defer db.Close()
-	var dcID int
+	var dcID int64
 	var key []byte
-	if err := db.QueryRow("SELECT dc_id, auth_key FROM sessions ORDER BY dc_id LIMIT 1").Scan(&dcID, &key); err != nil {
+	var server string
+	var port int
+	if err := db.QueryRow("SELECT dc_id, server_address, port, auth_key FROM sessions ORDER BY dc_id LIMIT 1").Scan(&dcID, &server, &port, &key); err != nil {
 		return fmt.Errorf("读取 Telethon session 失败: %w", err)
 	}
-	if dcID == 0 || len(key) == 0 {
-		return errors.New("Telethon session 无 auth_key")
+	if dcID == 0 || len(key) != 256 {
+		return fmt.Errorf("Telethon session auth_key 长度异常: %d", len(key))
+	}
+	// gotd 校验 AuthKeyID == sha1(auth_key)[12:20]（见 crypto.Key.ID）
+	sum := sha1.Sum(key)
+	keyID := make([]byte, 8)
+	copy(keyID, sum[12:20])
+	addr := ""
+	if server != "" {
+		addr = net.JoinHostPort(server, itoa(port))
 	}
 	data := session.Data{
-		DC: dcID, AuthKey: key,
-		DCs: map[int]session.DCKey{dcID: {AuthKey: key}},
+		DC: int(dcID), Addr: addr, AuthKey: key, AuthKeyID: keyID,
+		DCs: map[int]session.DCKey{int(dcID): {AuthKey: key, AuthKeyID: keyID, Authorized: true}},
 	}
 	b, err := json.Marshal(sessionFile{Version: 1, Data: data})
 	if err != nil {
@@ -335,39 +346,76 @@ func channelPeerID(cfgCh int64) int64 {
 }
 
 func (t *TGService) loadDialogs(ctx context.Context) error {
-	resp, err := t.api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{Limit: 100})
-	if err != nil {
-		return err
-	}
-	var dialogs []tg.DialogClass
-	var chats []tg.ChatClass
-	var users []tg.UserClass
-	switch v := resp.(type) {
-	case *tg.MessagesDialogs:
-		dialogs, chats, users = v.Dialogs, v.Chats, v.Users
-	case *tg.MessagesDialogsSlice:
-		dialogs, chats, users = v.Dialogs, v.Chats, v.Users
-	}
-	_ = dialogs
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, c := range chats {
-		switch ch := c.(type) {
-		case *tg.Channel:
-			t.channels[ch.ID] = &tg.InputPeerChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}
+	var offsetPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
+	offsetDate, offsetID, prevOffsetID := 0, 0, 0
+	for page := 0; page < 10; page++ {
+		req := &tg.MessagesGetDialogsRequest{
+			Limit: 100, OffsetPeer: offsetPeer, OffsetDate: offsetDate, OffsetID: offsetID,
 		}
-	}
-	for _, u := range users {
-		if usr, ok := u.(*tg.User); ok {
-			t.users[usr.ID] = &tg.InputPeerUser{UserID: usr.ID, AccessHash: usr.AccessHash}
-			if usr.Username != "" {
-				t.peers[strings.ToLower(usr.Username)] = &tg.InputPeerUser{UserID: usr.ID, AccessHash: usr.AccessHash}
+		resp, err := t.api.MessagesGetDialogs(ctx, req)
+		if err != nil {
+			return err
+		}
+		var dialogs []tg.DialogClass
+		var chats []tg.ChatClass
+		var users []tg.UserClass
+		switch v := resp.(type) {
+		case *tg.MessagesDialogs:
+			dialogs, chats, users = v.Dialogs, v.Chats, v.Users
+		case *tg.MessagesDialogsSlice:
+			dialogs, chats, users = v.Dialogs, v.Chats, v.Users
+		}
+		t.mu.Lock()
+		for _, c := range chats {
+			switch ch := c.(type) {
+			case *tg.Channel:
+				t.channels[ch.ID] = &tg.InputPeerChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}
 			}
+		}
+		for _, u := range users {
+			if usr, ok := u.(*tg.User); ok {
+				t.users[usr.ID] = &tg.InputPeerUser{UserID: usr.ID, AccessHash: usr.AccessHash}
+				if usr.Username != "" {
+					t.peers[strings.ToLower(usr.Username)] = &tg.InputPeerUser{UserID: usr.ID, AccessHash: usr.AccessHash}
+				}
+			}
+		}
+		t.mu.Unlock()
+		if len(dialogs) < 100 {
+			break
+		}
+		last, ok := dialogs[len(dialogs)-1].(*tg.Dialog)
+		if !ok || last.TopMessage == 0 || last.TopMessage == prevOffsetID {
+			break
+		}
+		prevOffsetID = last.TopMessage
+		offsetID = last.TopMessage
+		offsetDate = 0
+		switch p := last.Peer.(type) {
+		case *tg.PeerChannel:
+			t.mu.Lock()
+			ch := t.channels[p.ChannelID]
+			t.mu.Unlock()
+			if ch == nil {
+				return nil
+			}
+			offsetPeer = ch
+		case *tg.PeerUser:
+			t.mu.Lock()
+			us := t.users[p.UserID]
+			t.mu.Unlock()
+			if us == nil {
+				return nil
+			}
+			offsetPeer = us
+		case *tg.PeerChat:
+			offsetPeer = &tg.InputPeerChat{ChatID: p.ChatID}
+		default:
+			return nil
 		}
 	}
 	return nil
 }
-
 func extractMessages(resp tg.MessagesMessagesClass) []*tg.Message {
 	var list []tg.MessageClass
 	switch v := resp.(type) {
