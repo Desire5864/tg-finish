@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -44,7 +45,7 @@ type LibraryRow struct {
 	Mtime    float64 `json:"mtime"`
 }
 
-func scanLibrary(root, hotDir string) []LibraryRow {
+func scanLibrary(root, hotDir string) ([]LibraryRow, error) {
 	rows := []LibraryRow{}
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -52,8 +53,11 @@ func scanLibrary(root, hotDir string) []LibraryRow {
 	}
 	st, err := os.Stat(abs)
 	if err != nil || !st.IsDir() {
-		log.Printf("WARN library | 库根目录不存在: %s", abs)
-		return rows
+		// 根目录不可见（CD2 重挂载/挂载失效）绝不能当成「库为空」返回，否则会清空旧索引
+		return nil, fmt.Errorf("库根目录不存在: %s (%v)", abs, err)
+	}
+	if _, err := os.ReadDir(abs); err != nil {
+		return nil, fmt.Errorf("库根目录不可读: %s (%v)", abs, err)
 	}
 	var walk func(path string, depth int)
 	walk = func(path string, depth int) {
@@ -96,7 +100,7 @@ func scanLibrary(root, hotDir string) []LibraryRow {
 		}
 	}
 	walk(abs, 0)
-	return rows
+	return rows, nil
 }
 
 var reEpFile = regexp.MustCompile(`[Ss](\d{1,2})[Ee](\d{1,4})`)

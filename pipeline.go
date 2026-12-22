@@ -483,11 +483,16 @@ func (p *Pipeline) CategoryMapInfo() map[string]map[string]string {
 	return out
 }
 
+// RescanLibrary 扫描本地库并替换索引；扫描失败（根目录不可见/不可读）时保留旧索引并返回 -1。
 func (p *Pipeline) RescanLibrary() int {
-	rows := scanLibrary(p.Cfg.Library.Root, p.Cfg.Library.HotDir)
 	before := 0
 	if rs := p.Store.query("SELECT COUNT(*) AS n FROM library_cache"); len(rs) > 0 {
 		before = int(asInt(rs[0]["n"]))
+	}
+	rows, err := scanLibrary(p.Cfg.Library.Root, p.Cfg.Library.HotDir)
+	if err != nil {
+		log.Printf("WARN pipeline | 本地库扫描失败，保留旧索引（%d 条）: %v", before, err)
+		return -1
 	}
 	p.Store.ReplaceLibrary(rows)
 	if len(rows) != before {

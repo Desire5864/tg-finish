@@ -309,3 +309,27 @@ func TestDocumentaryOnlySeries(t *testing.T) {
 		t.Fatalf("纪录片剧集解析错误: %+v", p2)
 	}
 }
+
+func TestScanFailureKeepsLibrary(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "Emby")
+	dir := filepath.Join(root, "纪录片", "片 (2026) {tmdb-9}")
+	os.MkdirAll(dir, 0o755)
+	cfg := testConfig()
+	cfg.Library.Root = root
+	st, _ := OpenStore(filepath.Join(tmp, "state.db"))
+	defer st.Close()
+	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
+		NewCleaner(cfg.Cleanup, func(s string) bool { return parseDirName(filepath.Base(s)) != nil }))
+	if n := pipe.RescanLibrary(); n != 1 {
+		t.Fatalf("首次扫描应 1 条，得到 %d", n)
+	}
+	os.RemoveAll(root) // 模拟 CD2 重新挂载导致根目录不可见
+	if n := pipe.RescanLibrary(); n != -1 {
+		t.Fatalf("根目录缺失应返回 -1，得到 %d", n)
+	}
+	rs := st.query("SELECT COUNT(*) AS n FROM library_cache")
+	if len(rs) == 0 || asInt(rs[0]["n"]) != 1 {
+		t.Fatalf("扫描失败不应清空旧索引: %v", rs)
+	}
+}

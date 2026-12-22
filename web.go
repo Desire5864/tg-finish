@@ -138,6 +138,10 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch p {
 		case "/api/scan":
 			n := s.pipeline.RescanLibrary()
+			if n < 0 {
+				writeJSON(w, 500, map[string]any{"ok": false, "error": "库根目录不可读，已保留旧索引"})
+				return
+			}
 			writeJSON(w, 200, map[string]any{"ok": true, "library": n})
 			return
 		case "/api/judge":

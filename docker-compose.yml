@@ -15,7 +15,8 @@ services:
     volumes:
       - ./data:/data
       # 115 网盘挂载（CD2），读写：归档移动与清理需要
-      - /vol1/1000/CloudNAS:/CloudNAS
+      # rshared：CD2 重新挂载 CloudFS 后，容器内能跟着看到新挂载（否则 bind 停留在旧挂载上，115open 会"消失"）
+      - /vol1/1000/CloudNAS:/CloudNAS:rshared
       # Symedia 整理出的 strm 根，删实体时连带删对应的 strm
       - /vol1/1000/media:/media
       # Emby 实际读取的 strm 根（只读）：用于校验「该剧在 Emby 里的集数是否真实存在」
