@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS kv(
   value TEXT,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS tmdb_art(
+  tmdb_id INTEGER PRIMARY KEY,
+  backdrop TEXT NOT NULL DEFAULT '',
+  poster TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_lib_tmdb ON library_cache(tmdb_id);
 CREATE INDEX IF NOT EXISTS idx_msg_tmdb ON messages(tmdb_id);
 `

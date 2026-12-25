@@ -202,6 +202,18 @@ a{color:inherit;text-decoration:none}
 .status-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent);display:inline-block;flex:0 0 7px}
 .d-status{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);white-space:nowrap}
 .d-cover .tid-link{color:inherit;opacity:.85}
+.d-cover-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 22%;z-index:0;opacity:0;transition:opacity .28s ease;pointer-events:none}
+.d-cover-img.on{opacity:1}
+.d-cover-shade{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .28s ease;background:linear-gradient(180deg,rgba(12,9,6,.38) 0%,rgba(12,9,6,.10) 36%,rgba(12,9,6,.86) 100%)}
+.d-cover-img.on ~ .d-cover-shade{opacity:1}
+.d-cover.has-art::before,.d-cover.has-art::after{opacity:0}
+.d-cover>*:not(.d-cover-img):not(.d-cover-shade){position:relative;z-index:2}
+.d-cover .ct{align-self:flex-start}
+.d-cover-img.on{background:#000}
+.d-thumb{position:relative;overflow:hidden}
+.d-thumb-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s ease;pointer-events:none}
+.d-thumb-img.on{opacity:1}
+.d-thumb-img.on ~ .d-thumb-txt{display:none}
 a.share-link{color:var(--acc);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 input[type="text"].token-in{width:100%;padding:9px 12px;font-size:13px;border-radius:8px;background:var(--input-bg);color:var(--fg);border:1px solid var(--line2);outline:none}
 @media(max-width:960px){
@@ -463,10 +475,67 @@ function dCoverBg(r){
 }
 function rememberItems(list){ (list||[]).forEach(r=>{ if(r&&r.tmdb_id!=null) ITEM_MAP[String(r.tmdb_id)]=r; }); }
 
+/* TMDB 背景图/海报缓存（键为字符串形式的 tmdb_id，值为 {backdrop, poster}） */
+const ART={};
+const ART_FETCHING=new Set();
+function cleanArtPath(p){ return String(p||'').replace(/^\/+/,''); }
+function artImgTag(id){
+  const tid=String(id||'');
+  if(!/^\d+$/.test(tid)) return '<div class="d-cover-shade"></div>';
+  const a=ART[tid];
+  const p=cleanArtPath(a?(a.backdrop||a.poster||''):'');
+  const srcAttr=(p&&!a.fail)?(' src="/tmdb-img/w780/'+esc(p)+'"'):'';
+  return '<img class="d-cover-img" data-art-tid="'+esc(tid)+'"'+srcAttr+' alt="" loading="lazy" decoding="async" onload="this.classList.add(\'on\');this.parentNode.classList.add(\'has-art\')" onerror="this.classList.remove(\'on\');this.parentNode.classList.remove(\'has-art\');var k=this.getAttribute(\'data-art-tid\');if(window.ART&&ART[k])ART[k].fail=true"><div class="d-cover-shade"></div>';
+}
+function applyArtToDOM(){
+  document.querySelectorAll('img[data-art-tid]').forEach(img=>{
+    const a=ART[img.getAttribute('data-art-tid')];
+    const p=cleanArtPath(a&&!a.fail?(a.backdrop||a.poster||''):'');
+    if(!p) return;
+    const next='/tmdb-img/w780/'+p;
+    if(img.getAttribute('src')!==next) img.setAttribute('src',next);
+  });
+  document.querySelectorAll('[data-art-modal-bg]').forEach(box=>{
+    const a=ART[box.getAttribute('data-art-modal-bg')];
+    if(a&&a.backdrop&&!a.fail){
+      box.style.backgroundImage="linear-gradient(180deg,rgba(10,8,6,.36),rgba(10,8,6,.86)),url('/tmdb-img/w780/"+cleanArtPath(a.backdrop)+"')";
+      box.style.backgroundSize='cover';
+      box.style.backgroundPosition='center 22%';
+    }
+  });
+}
+async function ensureArt(list){
+  const ids=[];
+  const seen=new Set();
+  (list||[]).forEach(r=>{
+    const tid=String(r&&r.tmdb_id||'');
+    if(/^\d+$/.test(tid)&&tid!=='0'&&!Object.prototype.hasOwnProperty.call(ART,tid)&&!ART_FETCHING.has(tid)&&!seen.has(tid)){
+      seen.add(tid); ids.push(tid);
+    }
+  });
+  if(!ids.length){ applyArtToDOM(); return; }
+  const batches=[];
+  for(let i=0;i<ids.length;i+=40) batches.push(ids.slice(i,i+40));
+  await Promise.all(batches.map(async b=>{
+    b.forEach(x=>ART_FETCHING.add(x));
+    try{
+      const d=await j('/api/tmdb/art?tmdb='+b.join(','));
+      const got=(d&&d.art)||{};
+      b.forEach(x=>{ ART[x]=got[x]||{backdrop:'',poster:''}; });
+    }catch(e){
+      // 拉取失败保持渐变兜底，标记本次会话不再反复重试
+      b.forEach(x=>{ ART[x]={backdrop:'',poster:''}; });
+    }finally{
+      b.forEach(x=>ART_FETCHING.delete(x));
+    }
+  }));
+  applyArtToDOM();
+}
+
 function dPosterCard(r){
   const cc=canClean(r);
   return '<div class="d-pcard" data-item-open="'+esc(r.tmdb_id)+'">'
-    +'<div class="d-cover" style="background:'+dCoverBg(r)+'"><span class="ct">'+esc(r.category||'未分类')+'</span>'
+    +'<div class="d-cover" style="background:'+dCoverBg(r)+'">'+artImgTag(r.tmdb_id)+'<span class="ct">'+esc(r.category||'未分类')+'</span>'
       +'<div><h4>'+esc(r.title||'—')+'</h4><div class="yr">'+esc(r.year||'—')+' · TMDB '+esc(r.tmdb_id)+'</div></div></div>'
     +'<div class="d-pbody"><div class="ep"><span class="ell">'+esc(epText(r))+'</span><span class="mono">'+esc(sizeNum(r.m_size))+'</span></div>'
       +'<div class="spec" title="'+esc(r.m_spec||'')+'">'+esc(r.m_spec||'—')+'</div>'
@@ -475,8 +544,12 @@ function dPosterCard(r){
 }
 function dCompactRow(r){
   const cc=canClean(r);
+  const ta=ART[String(r.tmdb_id||'')];
+  const tp=ta&&!ta.fail?cleanArtPath(ta.poster||ta.backdrop||''):'';
   return '<div class="d-lrow" data-item-open="'+esc(r.tmdb_id)+'">'
-    +'<div class="d-thumb" style="background:'+dCoverBg(r)+'">'+esc(r.category||'')+'</div>'
+    +'<div class="d-thumb" style="background:'+dCoverBg(r)+'">'
+      +(tp?'<img class="d-thumb-img" src="/tmdb-img/w300/'+esc(tp)+'" alt="" loading="lazy" decoding="async" onload="this.classList.add(\'on\')" onerror="this.classList.remove(\'on\')">':'')
+      +'<span class="d-thumb-txt">'+esc(r.category||'')+'</span></div>'
     +'<div style="flex:1;min-width:200px"><b style="font-size:14px">'+esc(r.title||'')+'</b> <span class="u-muted mono">'+esc(r.year||'')+'</span>'
       +'<div class="u-muted" style="font-size:11.5px;margin-top:4px">'+esc(epText(r))+' · '+esc(r.m_spec||'—')+' · TMDB '+esc(r.tmdb_id)+'</div></div>'
     +'<div class="mono" style="width:56px;text-align:right" title="大小（已去单位）">'+esc(sizeNum(r.m_size))+'</div>'
@@ -499,6 +572,7 @@ function renderItemsBody(){
   el.innerHTML = S.density==='compact'
     ? list.map(dCompactRow).join('')
     : '<div class="d-pgrid">'+list.map(dPosterCard).join('')+'</div>';
+  ensureArt(list);
 }
 
 /* ---------- 各页面渲染 ---------- */
@@ -545,6 +619,7 @@ async function loadOverview(silent){
           +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px"><button type="button" class="u-btn ghost sm" data-go="cats">分类与映射</button><button type="button" class="u-btn ghost sm" data-go="records">转存记录</button><button type="button" class="u-btn ghost sm" data-go="msgs">频道消息</button></div>'
           +'</div></div>'
       +'</div>';
+    ensureArt(todayItems.slice(0,8));
   }catch(e){
     if(!silent) pageShell().innerHTML='<div class="warn-box">概览加载失败：'+esc(e.message)+'</div>';
     else document.getElementById('svcText').textContent='连接异常';
@@ -699,6 +774,7 @@ async function loadItems(silent){
       +'<div class="d-bar">'+stOpts.map(([k,t])=>'<button type="button" class="u-chip'+(S.st===k?' on':'')+'" data-st="'+k+'">'+t+'</button>').join('')+searchBoxHtml('q',S.q,'搜索片名 / TMDB / 分类')+'</div>'
       +'<div id="itemsBody"></div>';
     renderItemsBody();
+    ensureArt(CURRENT_ITEMS);
   }catch(e){
     if(!silent) pageShell().innerHTML='<div class="warn-box">完结判定加载失败：'+esc(e.message)+'</div>';
   }
@@ -835,7 +911,7 @@ async function openItemModal(tid){
   }
   const cc=canClean(r);
   const rel=(window.__ACTS||[]).filter(a=>String(a.tmdb_id||'')===String(tid)).slice(0,4);
-  openModal('<div style="background:'+dCoverBg(r)+';padding:26px 24px 20px;color:#fff;border-radius:15px 15px 0 0;position:relative">'
+  openModal('<div data-art-modal-bg="'+esc(r.tmdb_id)+'" style="background:'+dCoverBg(r)+';padding:26px 24px 20px;color:#fff;border-radius:15px 15px 0 0;position:relative">'
       +'<button type="button" class="x-btn" data-modal-close style="position:absolute;right:16px;top:16px;background:rgba(0,0,0,.3);color:#fff;border-color:rgba(255,255,255,.2)">'+ICON_X+'</button>'
       +'<span style="display:inline-block;font-size:11px;padding:2px 9px;border-radius:99px;background:rgba(0,0,0,.3);color:#fff">'+esc(r.category||'未分类')+'</span>'
       +'<h3 style="font-size:24px;margin:12px 0 4px;color:#fff;line-height:1.3">'+esc(r.title||'—')+' <span style="font-size:15px;font-weight:400;opacity:.85">'+esc(r.year||'')+'</span></h3>'
@@ -853,6 +929,8 @@ async function openItemModal(tid){
     +'<div class="m-foot"><button type="button" class="u-btn ghost" data-judge="'+esc(r.tmdb_id)+'">重新判定</button>'
       +'<button type="button" class="u-btn danger" data-clean-tid="'+esc(r.tmdb_id)+'" '+(cc?'':'disabled')+'>清理源文件</button>'
       +'<button type="button" class="u-btn" data-modal-close>关闭</button></div>', true);
+  applyArtToDOM();
+  ensureArt([r]);
 }
 
 function openTokenModal(from403){

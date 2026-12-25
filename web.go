@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,9 +27,12 @@ var knownCategories = []string{
 }
 
 type WebServer struct {
-	cfg      *Config
-	pipeline *Pipeline
-	store    *Store
+	cfg         *Config
+	pipeline    *Pipeline
+	store       *Store
+	artLocks    sync.Mutex
+	artInflight map[int64]chan struct{}
+	imgInflight map[string]chan struct{}
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
@@ -110,6 +114,11 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
+	// TMDB 公开影视背景/海报图代理：供 <img> 标签直接加载（不带自定义 Token 头），非敏感数据。
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/tmdb-img/") {
+		s.handleTMDBImage(w, r)
+		return
+	}
 	if !s.authorized(r) {
 		writeJSON(w, 403, map[string]any{"error": "forbidden"})
 		return
@@ -157,6 +166,9 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case p == "/api/actions":
 			writeJSON(w, 200, map[string]any{"actions": s.store.ListActions(100)})
+			return
+		case p == "/api/tmdb/art":
+			s.handleArtBatch(w, r)
 			return
 		case p == "/api/cleanup/plan" || p == "/api/library":
 			tids := parseTIDs(q.Get("tmdb"))
@@ -368,7 +380,10 @@ func filterItemsByTime(items []map[string]any, days int, day string) []map[strin
 }
 
 func ServeWeb(cfg *Config, pipeline *Pipeline, store *Store) *http.Server {
-	ws := &WebServer{cfg: cfg, pipeline: pipeline, store: store}
+	ws := &WebServer{
+		cfg: cfg, pipeline: pipeline, store: store,
+		artInflight: map[int64]chan struct{}{}, imgInflight: map[string]chan struct{}{},
+	}
 	addr := fmt.Sprintf("%s:%d", cfg.App.Host, cfg.App.Port)
 	srv := &http.Server{Addr: addr, Handler: ws}
 	log.Printf("INFO web | 状态页: http://0.0.0.0:%d/", cfg.App.Port)
