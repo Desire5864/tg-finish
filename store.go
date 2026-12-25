@@ -237,18 +237,12 @@ func (s *Store) SetShare(tmdbID int64, url, state, detail, expire *string, vio *
 		args = append(args, *state)
 	}
 	if detail != nil {
-		d := *detail
-		if len(d) > 200 {
-			d = d[:200]
-		}
+		d := truncate(*detail, 200)
 		parts = append(parts, "share_detail=?")
 		args = append(args, d)
 	}
 	if expire != nil {
-		e := *expire
-		if len(e) > 20 {
-			e = e[:20]
-		}
+		e := truncate(*expire, 20)
 		parts = append(parts, "share_expire=?")
 		args = append(args, e)
 	}

@@ -829,7 +829,9 @@ func runLogin(cfg *Config) error {
 			if err := os.WriteFile(cfg.TG.SessionFile+".telethon.bak", mustRead(cfg.TG.SessionFile), 0o600); err != nil {
 				return fmt.Errorf("备份旧 session 失败（拒绝覆盖）: %w", err)
 			}
-			_ = os.Remove(cfg.TG.SessionFile)
+			if err := os.Remove(cfg.TG.SessionFile); err != nil {
+				return fmt.Errorf("移除旧 session 失败: %w", err)
+			}
 		}
 	}
 	client := telegram.NewClient(cfg.TG.APIID, cfg.TG.APIHash, cfg.clientOptions())
