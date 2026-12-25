@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -258,10 +259,24 @@ func isEd2kLink(link string) bool {
 	return strings.Contains(l, "telegra.ph/") || strings.Contains(l, "telegraph.ph/")
 }
 
-// is115Share 判断链接是否 115 分享短链。
+// is115Share 判断链接是否 115 分享短链（校验官方域名，避免把带 115 字样的外部链接当分享）。
 func is115Share(link string) bool {
-	l := strings.ToLower(link)
-	return strings.Contains(l, "115") && (strings.Contains(l, "/s/") || strings.Contains(l, "share"))
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return false
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	okHost := host == "115.com" || strings.HasSuffix(host, ".115.com") ||
+		host == "115cdn.com" || strings.HasSuffix(host, ".115cdn.com") ||
+		host == "115cdn.cn" || strings.HasSuffix(host, ".115cdn.cn")
+	if !okHost {
+		return false
+	}
+	p := strings.ToLower(u.Path)
+	return strings.Contains(p, "/s/") || strings.Contains(p, "share")
 }
 
 func extractLink(buttons [][]Button) (string, string) {
@@ -271,7 +286,7 @@ func extractLink(buttons [][]Button) (string, string) {
 			if url == "" {
 				continue
 			}
-			if strings.Contains(url, "115") && (strings.Contains(url, "/s/") || strings.Contains(url, "share")) {
+			if is115Share(url) {
 				return "url", url
 			}
 			if isEd2kLink(url) {

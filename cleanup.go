@@ -78,7 +78,7 @@ func NewCleaner(cfg CleanupConfig, isMediaDir func(string) bool) *Cleaner {
 		}
 	}
 	if c.backend == "" {
-		c.backend = "fuse"
+		c.backend = "cd2" // 空配置绝不回退到永久删除的 fuse
 	}
 	if c.backend == "cd2" {
 		c.cd2 = NewCd2Client()
@@ -199,15 +199,16 @@ func (c *Cleaner) Execute(planItems []map[string]any) []map[string]any {
 			out = append(out, cloneItem(item, "result", "rejected:"+why))
 			continue
 		}
-		if c.backend == "cd2" {
+		switch c.backend {
+		case "cd2":
 			if c.cd2 == nil || !c.cd2.Ready() {
 				out = append(out, cloneItem(item, "result", "failed:cd2_not_ready"))
 				log.Printf("WARN cleanup | CD2 未就绪，跳过删除（不退回永久删除）: %s", path)
 				continue
 			}
 			cpath := path
-			if c.cd2Prefix != "" && strings.HasPrefix(cpath, c.cd2Prefix) {
-				cpath = strings.TrimPrefix(cpath, c.cd2Prefix)
+			if prefix := strings.TrimRight(c.cd2Prefix, "/"); prefix != "" && (cpath == prefix || strings.HasPrefix(cpath, prefix+"/")) {
+				cpath = strings.TrimPrefix(cpath, prefix)
 				if cpath == "" {
 					cpath = "/"
 				}
@@ -222,7 +223,8 @@ func (c *Cleaner) Execute(planItems []map[string]any) []map[string]any {
 			it["removed"] = []string{"entity:cd2"}
 			out = append(out, it)
 			log.Printf("INFO cleanup | 已删除 %s (%v) 连带 [entity:cd2]", path, item["size"])
-		} else {
+		case "fuse":
+			// 仅允许显式配置 backend: fuse 时才使用永久删除
 			if err := os.RemoveAll(path); err != nil {
 				out = append(out, cloneItem(item, "result", "failed:"+truncate(err.Error(), 120)))
 				continue
@@ -231,6 +233,9 @@ func (c *Cleaner) Execute(planItems []map[string]any) []map[string]any {
 			it["removed"] = []string{"entity"}
 			out = append(out, it)
 			log.Printf("INFO cleanup | 已删除 %s (%v) 连带 [entity]", path, item["size"])
+		default:
+			out = append(out, cloneItem(item, "result", "failed:unsupported_backend"))
+			log.Printf("WARN cleanup | 未知 backend=%q，拒绝删除 %s", c.backend, path)
 		}
 	}
 	return out

@@ -43,18 +43,21 @@ func (NullAdapter) SubmitShareStrm(link string, reshare bool, pathIndex int) Tra
 }
 
 type NanShareAdapter struct {
-	Base       string
-	User       string
-	Password   string
-	PanConfig  string
-	Strategy   string
-	FolderMap  map[string]string
-	Timeout    int
-	mu         sync.Mutex
-	token      string
-	folders    []map[string]any
-	foldersSet bool
-	client     *http.Client
+	Base          string
+	User          string
+	Password      string
+	PanConfig     string
+	Strategy      string
+	FolderMap     map[string]string
+	Timeout       int
+	mu            sync.Mutex
+	token         string
+	folders       []map[string]any
+	foldersAt     time.Time
+	foldersTTL    time.Duration
+	loginMu       sync.Mutex
+	lastLoginFail time.Time
+	client        *http.Client
 }
 
 func (n *NanShareAdapter) getToken() string {
@@ -85,7 +88,7 @@ func NewNanShareAdapter(cfg TransferConfig) *NanShareAdapter {
 	return &NanShareAdapter{
 		Base: base, User: cfg.NanShareUser, Password: cfg.NanSharePass,
 		PanConfig: panConfig, Strategy: strings.ToLower(cfg.Strategy),
-		FolderMap: cfg.ShareFolderMap, Timeout: timeout,
+		FolderMap: cfg.ShareFolderMap, Timeout: timeout, foldersTTL: 5 * time.Minute,
 		client: &http.Client{Timeout: time.Duration(timeout) * time.Second, Transport: &http.Transport{Proxy: nil}},
 	}
 }
@@ -115,7 +118,8 @@ func (n *NanShareAdapter) requestDepth(method, path string, body any, params map
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if tok := n.getToken(); tok != "" {
+	tok := n.getToken()
+	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := n.client.Do(req)
@@ -126,7 +130,7 @@ func (n *NanShareAdapter) requestDepth(method, path string, body any, params map
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
 		if (resp.StatusCode == 401 || resp.StatusCode == 403) && canRelogin && n.User != "" {
-			if n.Login() {
+			if n.reloginIfStale(tok) {
 				return n.requestDepth(method, path, body, params, false)
 			}
 		}
@@ -143,8 +147,32 @@ func (n *NanShareAdapter) Login() bool {
 	if n.User == "" || n.Password == "" {
 		return false
 	}
-	d, err := n.request("POST", "/api/session/login", map[string]any{"username": n.User, "password": n.Password}, nil)
+	n.loginMu.Lock()
+	defer n.loginMu.Unlock()
+	return n.loginLocked()
+}
+
+// reloginIfStale 处理业务请求 401/403：若其它协程已经换过 token 就直接重试，否则串行重登一次。
+func (n *NanShareAdapter) reloginIfStale(failedToken string) bool {
+	if n.User == "" || n.Password == "" {
+		return false
+	}
+	n.loginMu.Lock()
+	defer n.loginMu.Unlock()
+	if cur := n.getToken(); cur != "" && cur != failedToken {
+		return true
+	}
+	return n.loginLocked()
+}
+
+// loginLocked 登录接口本身禁止触发自动重登（canRelogin=false），否则密码错误时无限递归。
+func (n *NanShareAdapter) loginLocked() bool {
+	if time.Since(n.lastLoginFail) < 5*time.Second {
+		return false
+	}
+	d, err := n.requestDepth("POST", "/api/session/login", map[string]any{"username": n.User, "password": n.Password}, nil, false)
 	if err != nil {
+		n.lastLoginFail = time.Now()
 		log.Printf("WARN transfer | NanShare 登录失败: %v", err)
 		return false
 	}
@@ -152,8 +180,10 @@ func (n *NanShareAdapter) Login() bool {
 	tok := asStr(data["token"])
 	if tok != "" {
 		n.setToken(tok)
+		n.lastLoginFail = time.Time{}
 		return true
 	}
+	n.lastLoginFail = time.Now()
 	log.Printf("WARN transfer | NanShare 登录无 token: %s", truncate(fmt.Sprint(d), 200))
 	return false
 }
@@ -241,12 +271,30 @@ func (n *NanShareAdapter) TransferShare(link, password, targetRel string) Transf
 
 func jsonBool(d map[string]any, keys ...string) bool {
 	for _, k := range keys {
-		if v, ok := d[k]; ok {
-			if b, ok := v.(bool); ok {
-				return b
+		v, ok := d[k]
+		if !ok {
+			continue
+		}
+		switch t := v.(type) {
+		case bool:
+			if t {
+				return true
 			}
-			switch v {
-			case 1, "1", "true":
+		case float64:
+			if t == 1 {
+				return true
+			}
+		case int:
+			if t == 1 {
+				return true
+			}
+		case int64:
+			if t == 1 {
+				return true
+			}
+		case string:
+			s := strings.ToLower(strings.TrimSpace(t))
+			if s == "1" || s == "true" {
 				return true
 			}
 		}
@@ -256,30 +304,40 @@ func jsonBool(d map[string]any, keys ...string) bool {
 
 func (n *NanShareAdapter) ShareFolders() []map[string]any {
 	n.mu.Lock()
-	if n.foldersSet {
-		out := n.folders
+	ttl := n.foldersTTL
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	if !n.foldersAt.IsZero() && time.Since(n.foldersAt) < ttl {
+		out := append([]map[string]any(nil), n.folders...)
 		n.mu.Unlock()
 		return out
 	}
 	n.mu.Unlock()
-	if n.getToken() == "" && !n.Login() {
+	// 拉取失败不缓存（瞬时故障恢复后立即可用）；已有旧缓存时临时用旧值兜底
+	fail := func() []map[string]any {
 		n.mu.Lock()
-		n.folders, n.foldersSet = nil, true
-		out := n.folders
-		n.mu.Unlock()
-		return out
+		defer n.mu.Unlock()
+		return append([]map[string]any(nil), n.folders...)
+	}
+	if n.getToken() == "" && !n.Login() {
+		return fail()
 	}
 	d, err := n.request("GET", "/api/strm/share/config", nil, nil)
 	if err != nil {
 		log.Printf("WARN transfer | 读取分享 STRM 目录失败: %v", err)
-		n.mu.Lock()
-		n.folders, n.foldersSet = nil, true
-		out := n.folders
-		n.mu.Unlock()
-		return out
+		return fail()
 	}
-	data, _ := d["data"].(map[string]any)
-	arr, _ := data["strm_folders"].([]any)
+	data, ok := d["data"].(map[string]any)
+	if !ok {
+		log.Printf("WARN transfer | 分享 STRM 目录响应缺少 data")
+		return fail()
+	}
+	arr, ok := data["strm_folders"].([]any)
+	if !ok {
+		log.Printf("WARN transfer | 分享 STRM 目录响应缺少 strm_folders")
+		return fail()
+	}
 	out := make([]map[string]any, 0, len(arr))
 	for _, x := range arr {
 		if m, ok := x.(map[string]any); ok {
@@ -287,9 +345,9 @@ func (n *NanShareAdapter) ShareFolders() []map[string]any {
 		}
 	}
 	n.mu.Lock()
-	n.folders, n.foldersSet = out, true
+	n.folders, n.foldersAt = out, time.Now()
 	n.mu.Unlock()
-	return out
+	return append([]map[string]any(nil), out...)
 }
 
 func (n *NanShareAdapter) ResolveShareIndex(category string) (int, string) {

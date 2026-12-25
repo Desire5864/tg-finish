@@ -56,11 +56,34 @@ func (s *WebServer) authorized(r *http.Request) bool {
 		ip := net.ParseIP(host)
 		return ip != nil && (ip.IsPrivate() || ip.IsLoopback())
 	}
-	given := r.URL.Query().Get("token")
+	given := r.Header.Get("X-Token")
 	if given == "" {
-		given = r.Header.Get("X-Token")
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			given = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+		}
+	}
+	if given == "" {
+		given = r.URL.Query().Get("token")
 	}
 	return subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1
+}
+
+// checkPostCSRF 拦截跨站表单/跨源脚本调用：要求同源 Sec-Fetch-Site/Origin + JSON Content-Type。
+// 即使 auth_token 留空（局域网模式），浏览器跨站网页也无法用简单表单直接触发删除。
+func checkPostCSRF(r *http.Request) (int, string) {
+	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return http.StatusForbidden, "cross-site request forbidden"
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			return http.StatusForbidden, "origin mismatch"
+		}
+	}
+	if ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))); !strings.HasPrefix(ct, "application/json") {
+		return http.StatusUnsupportedMediaType, "Content-Type must be application/json"
+	}
+	return 0, ""
 }
 
 func intParam(q url.Values, name string, def int64) int64 {
@@ -82,6 +105,11 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"error": truncate(fmt.Sprint(rec), 200)})
 		}
 	}()
+	// /healthz 不返回任何敏感数据，允许 Docker 健康检查在启用 auth_token 后仍正常探测
+	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
 	if !s.authorized(r) {
 		writeJSON(w, 403, map[string]any{"error": "forbidden"})
 		return
@@ -92,6 +120,7 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case p == "/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(200)
 			_, _ = w.Write(indexHTML)
 			return
@@ -104,6 +133,9 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case p == "/api/items":
 			days := intParam(q, "days", 0)
 			day := strings.TrimSpace(q.Get("date"))
+			if _, hasDays := q["days"]; !hasDays && day == "" {
+				days = 1 // 默认只返回当天完结判定；显式 ?days=0 才查全部
+			}
 			items := s.store.ListItems(300)
 			if days != 0 || day != "" {
 				items = filterItemsByTime(items, int(days), day)
@@ -135,6 +167,10 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		if code, msg := checkPostCSRF(r); code != 0 {
+			writeJSON(w, code, map[string]any{"error": msg})
+			return
+		}
 		switch p {
 		case "/api/scan":
 			n := s.pipeline.RescanLibrary()
@@ -165,6 +201,15 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/api/cleanup/execute":
 			tid := intParam(q, "tmdb", 0)
+			if tid == 0 && r.Body != nil {
+				body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+				var b struct {
+					Tmdb int64 `json:"tmdb"`
+				}
+				if json.Unmarshal(body, &b) == nil {
+					tid = b.Tmdb
+				}
+			}
 			if tid == 0 {
 				writeJSON(w, 400, map[string]any{"error": "missing or invalid tmdb"})
 				return
@@ -288,9 +333,9 @@ func parseItemTime(raw string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	raw = strings.Replace(raw, "Z", "+00:00", 1)
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.999999999-07:00", "2006-01-02T15:04:05"} {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.999999999-07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
 		if t, err := time.Parse(layout, raw); err == nil {
-			if layout == "2006-01-02T15:04:05" {
+			if layout == "2006-01-02T15:04:05" || layout == "2006-01-02 15:04:05" {
 				return t.UTC(), true
 			}
 			return t, true

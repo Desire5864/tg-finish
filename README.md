@@ -11,13 +11,14 @@
 - **集数以 Emby 为准**：按 TMDB id 匹配 Series → 取剧集 → 校验 strm 文件真实存在；取不到才回落目录计数。
 - **分类/类型闸**：`finish.include_categories` 白名单、`exclude_genres` 黑名单；定时/手动判定同样过闸。
 - **纪录片只收剧集**：消息首行 `[电影]` 或 TMDB 链接为 `/movie/` 的「纪录片」直接跳过（入库消息但不建条目，判定闸返回 `documentary_movie`）。
-- **ED2K 链接不转存**：bot 回复/正文/按钮是 `telegra.ph`、`telegraph.ph` 或 `ed2k://`（这类页面放 ed2k 资源，不是 115 分享）时跳过转存：条目标 `skipped` / 备注 `ed2k_skip`，日志 `transfer_plan` 结果 `ed2k_skip`；其它非 115 链接标 `not_115_share`。
+- **ED2K 链接不转存**：bot 回复/正文/按钮是 `telegra.ph`、`telegraph.ph` 或 `ed2k://`（这类页面放 ed2k 资源，不是 115 分享）时跳过转存：`watching`/`finished` 条目标 `skipped` / 备注 `ed2k_skip`，日志 `transfer_plan` 结果 `ed2k_skip`；其它非 115 链接标 `not_115_share`。**已 `archived` / `cleaned` 的条目不会被覆盖主状态**，不会因此退出自动清理。
 - **转存再分享**：`transfer.strategy: reshare`，调 NanShare `/api/strm/share/submit`；本地已有副本也照样执行（`always_reshare`）。
 - **删源**：`cleanup.auto_delay_minutes: 120`（转存入库后等 2 小时），走 CD2 `DeleteFile`（115 回收站可恢复）；CD2 未就绪/失败时保留源文件，不回退永久删除。
 - **两道等待保护**：`归档/自动推送`、`归档/整理` 里还有该剧文件（`wait_archive`），或源目录 20 分钟内有变动（`quiet_minutes`）→ 先不删。
 - **本地 strm 不归本程序删**：CD2 删除后通知 Symedia 同步删；程序只在清理计划里提示 `strm_roots`。
 - **分享巡检**：每 30 分钟查一批到期的 115 分享（`webapi.115.com/share/snap`）；状态页只显示「长期 / 违规 / —」。
-- `no_source`（当时库索引没扫到）在 `library_cache` 收录该 tmdb 后允许重试；`auto_failed` 免重试。
+- `no_source`（当时库索引没扫到）在 `library_cache` 收录该 tmdb 后允许重试；`auto_failed` 冷却 15 分钟后自动重试，不再永久放弃。判完结但转存失败的 `finished` 条目冷却 15 分钟以上，在每次完结巡检时自动重试转存。
+- **编辑消息感知**：轮询历史窗口内已入库且 `EditDate` 非空的消息，若原文变化（如「热更」改成「完结」或改链接）会自动更新入库并重新判定。
 
 ## 目录
 
@@ -84,11 +85,13 @@ docker exec -it tg-finish /app/tg-finish login
 
 ## 状态页 API
 
-`GET /healthz`、`/api/stats`、`/api/items?days=N|date=YYYY-MM-DD`、`/api/messages`、`/api/categories`、`/api/records?date=`、`/api/actions`、`/api/cleanup/plan?tmdb=`
+`GET /healthz`（免鉴权健康检查）、`/api/stats`、`/api/items?days=N|date=YYYY-MM-DD`（不传参数默认 `days=1` 只返回当天；显式 `?days=0` 查全部）、`/api/messages`、`/api/categories`、`/api/records?date=`、`/api/actions`、`/api/cleanup/plan?tmdb=`
 
-`POST /api/scan`、`/api/judge?tmdb=`（后台 202）、`/api/categories`、`/api/cleanup/execute?tmdb=`
+`POST /api/scan`、`/api/judge?tmdb=`（后台 202）、`/api/categories`、`/api/cleanup/execute`（支持 JSON body `{"tmdb":123}` 或 `?tmdb=`）
 
-`app.auth_token` 为空时仅允许局域网/本机访问；非空时要求 `?token=` 或 `X-Token`。
+安全约束：
+- `POST` 一律要求 `Content-Type: application/json`；带 `Origin` / `Sec-Fetch-Site` 时必须是同源（`Sec-Fetch-Site` 不允许 `cross-site`/`same-site`），防止跨站表单 CSRF。
+- `app.auth_token`（或环境变量 `AUTH_TOKEN`）为空时仅允许局域网/本机访问；非空时要求请求头 `X-Token: <token>`、`Authorization: Bearer <token>`（兼容 `?token=`）。状态页前端自动把 URL 里的 `?token=` 转为 `X-Token` 头并从地址栏移除。
 
 ## 测试
 

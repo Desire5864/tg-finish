@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,12 +48,17 @@ type TGService struct {
 }
 
 type linkCacheEntry struct {
-	URL      string `json:"url"`
-	Password string `json:"password"`
-	MsgID    int    `json:"msg_id,omitempty"`
+	URL       string `json:"url"`
+	Password  string `json:"password"`
+	MsgID     int    `json:"msg_id,omitempty"`
+	FetchedAt int64  `json:"fetched_at,omitempty"`
 }
 
-var reChainURL = regexp.MustCompile(`https?://[^\s"'<>，。！？；：、（）【】「」]*115[^\s"'<>，。！？；：、（）【】「」]*`)
+var (
+	reChainURL   = regexp.MustCompile(`https?://[^\s"'<>，。！？；：、（）【】「」]*115[^\s"'<>，。！？；：、（）【】「」]*`)
+	reTmdbRef    = regexp.MustCompile(`(?i)tmdb-(\d+)`)
+	linkCacheTTL = 6 * time.Hour
+)
 
 func NewTGService(cfg *Config, store *Store, pipeline *Pipeline) *TGService {
 	t := &TGService{
@@ -500,21 +506,24 @@ func (t *TGService) catchUp(ctx context.Context, channels []int64, lastSeen map[
 		}
 		msgs := extractMessages(resp)
 		last := lastSeen[ch]
-		var pending []*tg.Message
+		var pending, edited []*tg.Message
 		for _, m := range msgs {
-			if last != 0 && int64(m.ID) <= last {
-				break
+			if last == 0 || int64(m.ID) > last {
+				pending = append(pending, m)
+				continue
 			}
-			pending = append(pending, m)
+			// 历史窗口内已抓过的消息若被编辑（如「热更」改「完结」、改链接），原文有变化才重处理
+			if m.EditDate != 0 && isTGMessageEdited(m, t.store.GetMessage(ch, int64(m.ID))) {
+				edited = append(edited, m)
+			}
 		}
 		maxID := last
-		for i := len(pending) - 1; i >= 0; i-- {
-			m := pending[i]
+		process := func(m *tg.Message) {
 			if int64(m.ID) > maxID {
 				maxID = int64(m.ID)
 			}
 			if startFrom != nil && time.Unix(int64(m.Date), 0).Before(*startFrom) {
-				continue
+				return
 			}
 			bot := ""
 			if b, ok := t.cfg.TG.ChannelBots[fmt.Sprintf("%d", ch)]; ok {
@@ -525,19 +534,27 @@ func (t *TGService) catchUp(ctx context.Context, channels []int64, lastSeen map[
 				MsgDate: time.Unix(int64(m.Date), 0).UTC().Format("2006-01-02T15:04:05+00:00"),
 				Text:    m.Message, Buttons: extractButtons(m), Bot: bot,
 			}
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						log.Printf("ERROR tg | 处理消息失败 ch=%d msg=%d: %v", ch, m.ID, r)
-					}
-				}()
-				t.pipeline.HandleMessage(rec, false)
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("ERROR tg | 处理消息失败 ch=%d msg=%d: %v", ch, m.ID, r)
+				}
 			}()
+			t.pipeline.HandleMessage(rec, false)
 		}
-		if len(pending) > 0 {
+		for i := len(pending) - 1; i >= 0; i-- {
+			process(pending[i])
+		}
+		for i := len(edited) - 1; i >= 0; i-- {
+			process(edited[i])
+		}
+		if maxID != last {
 			lastSeen[ch] = maxID
 		}
-		log.Printf("INFO tg | 补偿扫描完成 ch=%d 新增=%d 最新=%d", ch, len(pending), lastSeen[ch])
+		if len(pending) > 0 || len(edited) > 0 {
+			log.Printf("INFO tg | 补偿扫描完成 ch=%d 新增=%d 编辑=%d 最新=%d", ch, len(pending), len(edited), lastSeen[ch])
+		} else {
+			log.Printf("INFO tg | 补偿扫描完成 ch=%d 新增=0 编辑=0 最新=%d", ch, lastSeen[ch])
+		}
 	}
 }
 
@@ -635,6 +652,18 @@ func parseInt64(s string) (int64, bool) {
 	return n, true
 }
 
+// isTGMessageEdited 判断历史窗口内的编辑消息是否需要重新入库（仅处理已入库且正文变化的编辑）。
+func isTGMessageEdited(m *tg.Message, stored map[string]any) bool {
+	if m == nil || m.EditDate == 0 || stored == nil {
+		return false
+	}
+	raw := m.Message
+	if rs := []rune(raw); len(rs) > 2000 {
+		raw = string(rs[:2000])
+	}
+	return asStr(stored["raw"]) != raw
+}
+
 // ---------- 向 bot 领取 115 链接 ----------
 func u16Slice(text string, offset, length int) string {
 	u := utf16.Encode([]rune(text))
@@ -648,14 +677,26 @@ func u16Slice(text string, offset, length int) string {
 	return string(utf16.Decode(u[offset:end]))
 }
 
+func (t *TGService) cachedLink(key string) (string, string, bool) {
+	t.cacheMu.Lock()
+	defer t.cacheMu.Unlock()
+	e, ok := t.cache[key]
+	if !ok || e.URL == "" {
+		return "", "", false
+	}
+	// 无时间戳的旧缓存视为过期；超过 TTL 也重取（避免分享被取消后一直用死链）
+	if e.FetchedAt <= 0 || time.Since(time.Unix(e.FetchedAt, 0)) > linkCacheTTL {
+		delete(t.cache, key)
+		return "", "", false
+	}
+	return e.URL, e.Password, true
+}
+
 func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, expectTitle string) (string, string) {
 	key := botUsername + "|" + startParam
-	t.cacheMu.Lock()
-	if e, ok := t.cache[key]; ok && e.URL != "" {
-		t.cacheMu.Unlock()
-		return e.URL, e.Password
+	if u, p, ok := t.cachedLink(key); ok {
+		return u, p
 	}
-	t.cacheMu.Unlock()
 	api := t.getAPI()
 	if api == nil {
 		log.Printf("WARN linkbot | TG 未连接")
@@ -695,7 +736,7 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 				}
 				if u, p, ok := pickLink(m, expectTmdb, expectTitle); ok {
 					t.cacheMu.Lock()
-					t.cache[key] = linkCacheEntry{URL: u, Password: p, MsgID: m.ID}
+					t.cache[key] = linkCacheEntry{URL: u, Password: p, MsgID: m.ID, FetchedAt: time.Now().Unix()}
 					t.cacheMu.Unlock()
 					t.saveCache()
 					log.Printf("INFO linkbot | 已从 %s 取到链接（key=%s）", botUsername, startParam)
@@ -769,7 +810,8 @@ func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, stri
 			return ent.URL, pw, true
 		case *tg.MessageEntityURL:
 			u := u16Slice(text, ent.Offset, ent.Length)
-			if is115Share(u) {
+			// 正文明确是别的 tmdb 编号且不含本剧标题时拒绝；纯裸链接回复（无其它 tmdb）仍放行
+			if is115Share(u) && (relevant(text) || !hasForeignTmdb(text, expectTmdb)) {
 				pw := ""
 				if pm := rePassword.FindStringSubmatch(u); pm != nil {
 					pw = pm[1]
@@ -778,7 +820,10 @@ func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, stri
 			}
 		}
 	}
-	if mm := reChainURL.FindString(text); mm != "" {
+	for _, mm := range reChainURL.FindAllString(text, -1) {
+		if !is115Share(mm) || !(relevant(text) || !hasForeignTmdb(text, expectTmdb)) {
+			continue
+		}
 		pw := ""
 		if pm := rePassword.FindStringSubmatch(mm); pm != nil {
 			pw = pm[1]
@@ -786,6 +831,18 @@ func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, stri
 		return mm, pw, true
 	}
 	return "", "", false
+}
+
+func hasForeignTmdb(text string, expectTmdb int64) bool {
+	if expectTmdb == 0 {
+		return false
+	}
+	for _, m := range reTmdbRef.FindAllStringSubmatch(text, -1) {
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && n != expectTmdb {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------- 交互登录 ----------

@@ -256,7 +256,7 @@ a.mono:hover{text-decoration:underline}
     <section class="page" id="page-items">
       <div class="head"><h1>完结判定</h1><span class="sub">已判定完结的条目与可执行动作</span>
         <div class="filters" id="item-filter">
-          <button class="chip on" data-days="0">全部</button>
+          <button class="chip on" data-days="1">今天</button>
           <button class="chip" data-days="3">最近三天</button>
           <button class="chip" data-days="7">最近一周</button>
           <input type="date" id="item-date" class="chip datein" title="按日期筛选">
@@ -282,7 +282,7 @@ const CN={watching:'追更中',finished:'已完结',archived:'已转存',cleaned
   tmdb_status_ended:'TMDB 已完结',episodes_complete:'集数已齐',tmdb_not_ended:'TMDB 仍在更新',
   tmdb_missing:'TMDB 查询失败',not_finished:'未完结',missing_link:'无领取链接',
   no_share_folder:'未配置分享目录',no_target:'无归档目标',incomplete:'本地集数不全',
-  message_ended:'TG 标完结',message_complete:'TG 标完结',auto_failed:'清理失败',no_source:'本地无源可删',
+  message_ended:'TG 标完结',message_complete:'TG 标完结',auto_failed:'清理失败',no_source:'未在索引中找到源目录',
   link_error:'换取链接异常',not_archived:'未转存不清理',out_of_prefix:'路径不在白名单',not_media_dir:'目录名不合规',
   pending_archive:'推送/归档未完成',recent_change:'源目录近期有变动',
   ed2k_skip:'ED2K 不转存',not_115_share:'非 115 链接'};
@@ -298,13 +298,15 @@ const cn=s=>{
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const stateCls=s=>(s==='finished'||s==='archived'||s==='cleaned')?'t-ok':(s==='watching'?'t-warn':'t-bad');
 const TOKEN=new URLSearchParams(location.search).get('token')||'';
+if(TOKEN){const _q=new URLSearchParams(location.search);_q.delete('token');const _s=_q.toString();
+  history.replaceState(null,'',location.pathname+(_s?'?'+_s:'')+location.hash);}
 const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完结',planned:'已计划',
-  dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'无源可删',
+  dry_run:'演练',deleted:'已删除',skipped:'已跳过',removed:'已移除',no_source:'未在索引中找到源目录',
   link_error:'换取链接异常',no_share_folder:'未配分享目录',missing_link:'无领取链接',
   no_target:'无归档目标',no_share_folder:'未配分享目录',ed2k_skip:'仅ED2K',not_115_share:'非115链接'};
 const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
 /* 状态列用的短文案：正常完结叫「已完结」，其余给最短的异常词 */
-const SHORT={incomplete:'集数不全',no_source:'无源',tmdb_missing:'TMDB 失败',
+const SHORT={incomplete:'集数不全',no_source:'未入索引',tmdb_missing:'TMDB 失败',
   tmdb_not_ended:'TMDB 更新中',not_finished:'未完结',tmdb_status_ended:'已完结',
   episodes_complete:'已完结',link_error:'取链失败',no_share_folder:'未配目录',
   missing_link:'无领取链接',no_target:'无归档目标',out_of_prefix:'路径越界',
@@ -336,7 +338,7 @@ function localTime(iso){
   const p=n=>String(n).padStart(2,'0');
   return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
 }
-async function j(u,o){o=o||{};if(TOKEN){u+=(u.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(TOKEN);}
+async function j(u,o){o=o||{};o.headers=Object.assign({},o.headers||{});if(TOKEN){o.headers['X-Token']=TOKEN;}
   const r=await fetch(u,o);
   if(!r.ok){const t=await r.text();throw new Error('HTTP '+r.status+' '+t.slice(0,120));}
   return r.json();}
@@ -365,6 +367,10 @@ async function loadCats(){
   CAT=await j('/api/categories');
   const hu=document.getElementById('hideunmapped');
   if(hu) hu.checked = localStorage.getItem('hideUnmapped')==='1';
+  renderCats();
+}
+function renderCats(){
+  if(!CAT) return;
   const hide=localStorage.getItem('hideUnmapped')==='1';
   const rows=(CAT.items||[]).filter(r=>!hide||!!r.share_path);
   document.getElementById('n-cats').textContent=(CAT.items||[]).filter(r=>r.inc).length;
@@ -386,14 +392,18 @@ async function loadCats(){
 function toggleHide(){
   const el=document.getElementById('hideunmapped');
   localStorage.setItem('hideUnmapped', el.checked?'1':'0');
-  loadCats();
+  renderCats();
 }
-function setCat(i,on){const r=CAT.items[i]; if(!r)return; r.inc=on; r.exc=false; loadCats();}
+function setCat(i,on){const r=CAT.items[i]; if(!r)return; r.inc=on; r.exc=false; renderCats();}
 async function saveCats(){
-  const inc=CAT.items.filter(r=>r.inc).map(r=>r.name);
-  const d=await j('/api/categories',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({include:inc,exclude:[]})});
-  document.getElementById('catsave').textContent=d.ok?('已保存：监控 '+inc.length+' 个分类，立即生效'):'保存失败';
+  try{
+    const inc=CAT.items.filter(r=>r.inc).map(r=>r.name);
+    const d=await j('/api/categories',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({include:inc,exclude:[]})});
+    document.getElementById('catsave').textContent=d.ok?('已保存：监控 '+inc.length+' 个分类，立即生效'):'保存失败';
+  }catch(e){
+    document.getElementById('catsave').textContent='保存失败：'+e.message;
+  }
 }
 
 async function doClean(tmdb){
@@ -402,7 +412,7 @@ async function doClean(tmdb){
   if(!acc.length){alert('没有可清理目录：'+((p.rejected||[]).map(x=>cn(x.reason)).join('；')||'未知'));return;}
   const list=acc.map(x=>'• '+x.path+'  '+x.size+(x.strm_size?('  +strm '+x.strm_size):'')).join('；');
   if(!confirm('将删除以下网盘源目录（不可恢复）：'+list+'。确认删除？'))return;
-  const r=await j('/api/cleanup/execute?tmdb='+tmdb,{method:'POST'});
+  const r=await j('/api/cleanup/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tmdb:tmdb})});
   const MAP={deleted:'已删除',dry_run:'演练未删除',disabled:'清理未启用'};
   alert((r.results||[]).map(x=>(MAP[String(x.result).split(':')[0]]||x.result)+'  '+x.path).join('；')||'无结果');
   loadItems(); loadOverview();
@@ -426,11 +436,11 @@ async function loadRecords(force){
     :'<div class="empty">当天没有转存/再分享记录</div>';
 }
 
-let itemDays = 0, itemDate = '';
+let itemDays = 1, itemDate = '';
 function itemQuery(){
   if(itemDate) return '?date='+encodeURIComponent(itemDate);
   if(itemDays) return '?days='+itemDays;
-  return '';
+  return '?days=1';
 }
 async function loadItems(){
   const it=(await j('/api/items'+itemQuery())).items||[];
@@ -438,8 +448,7 @@ async function loadItems(){
   document.getElementById('items').innerHTML=it.length
     ?'<table><thead><tr><th class="c-time">时间</th><th class="c-ttl">标题</th><th class="c-year">年份</th><th class="c-tmdb">TMDB</th><th class="c-ep">季集</th><th class="c-spec">规格</th><th class="c-files">文件</th><th class="c-size">大小</th><th class="c-cat">分类</th><th class="c-store">网盘源文件</th><th class="c-share">分享</th><th class="c-state">状态</th></tr></thead><tbody>'
       +it.map(r=>{
-        const canClean = !r.purged && r.has_source
-          && (r.state==='archived'||r.state==='finished');
+        const canClean = !r.purged && r.has_source && r.state==='archived';
         const act = canClean
           ? '<button class="ghost mini" title="清理网盘源文件" onclick="doClean('+r.tmdb_id+')">清理</button>'
           : '';
@@ -447,7 +456,7 @@ async function loadItems(){
           return '<span class="fx '+(on?'y':'n')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
         };
         const purgeTxt = r.purged ? dot(true,'已清除')
-          : (r.no_source ? dot(false,'无源文件','网盘上没有对应实体目录')
+          : (r.no_source ? dot(false,'未入索引','未在 Emby 索引中找到源目录（目录可能不在 Emby 下或未带 tmdb 标识）')
                          : dot(false,'未清除','源文件仍在网盘上'));
         // 只保留「网盘清理」这一个维度：转存与分享是同一次动作的结果，列出来冗余
         const prog = r.purged
@@ -513,7 +522,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       box.querySelectorAll('button.chip').forEach(x=>x.classList.remove('on'));
       din.classList.add('on');
     }else{
-      const first=box.querySelector('button.chip[data-days="0"]');
+      const first=box.querySelector('button.chip[data-days="1"]');
       if(first){first.classList.add('on');}
     }
     loadItems();

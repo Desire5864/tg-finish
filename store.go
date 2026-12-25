@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -294,14 +295,19 @@ func (s *Store) UpsertMessage(m ParsedMsg) {
 	if m.Genres == nil {
 		genres = []byte("[]")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	// SQLite 的 INTEGER 列对 nil/字符串的处理与 Python 类似：nil 写入 NULL
 	_, err := s.db.Exec(`INSERT INTO messages(channel_id,msg_id,msg_date,category,title,year,tmdb_id,
 		season,episode,episode_end,files,genres,state,spec,size_text,score,link,password,bot_ref,channel_bot,raw)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(channel_id,msg_id) DO UPDATE SET
-		  state=excluded.state, link=excluded.link, password=excluded.password,
-		  bot_ref=excluded.bot_ref, channel_bot=excluded.channel_bot,
-		  spec=excluded.spec, size_text=excluded.size_text`,
+		  msg_date=excluded.msg_date, category=excluded.category, title=excluded.title,
+		  year=excluded.year, tmdb_id=excluded.tmdb_id, season=excluded.season,
+		  episode=excluded.episode, episode_end=excluded.episode_end, files=excluded.files,
+		  genres=excluded.genres, state=excluded.state, link=excluded.link,
+		  password=excluded.password, bot_ref=excluded.bot_ref, channel_bot=excluded.channel_bot,
+		  spec=excluded.spec, size_text=excluded.size_text, score=excluded.score, raw=excluded.raw`,
 		m.ChannelID, m.MsgID, m.MsgDate, m.Category, m.Title, m.Year, m.TmdbID,
 		m.Season, m.Episode, m.EpisodeEnd, m.Files, string(genres), m.State,
 		m.Spec, m.SizeText, m.Score, m.Link, m.Password, m.BotRef, m.ChannelBot, m.Raw)
@@ -350,7 +356,7 @@ func (s *Store) TouchItem(tmdbID int64, fields map[string]any) {
 		keys = append(keys, k)
 	}
 	// 固定顺序保证日志可复现
-	sortStrings(keys)
+	sort.Strings(keys)
 	var parts []string
 	var args []any
 	for _, k := range keys {
@@ -366,21 +372,23 @@ func (s *Store) TouchItem(tmdbID int64, fields map[string]any) {
 	s.exec("UPDATE items SET "+strings.Join(parts, ", ")+", updated_at=datetime('now') WHERE tmdb_id=?", args...)
 }
 
-func sortStrings(a []string) {
-	for i := 1; i < len(a); i++ {
-		for j := i; j > 0 && a[j] < a[j-1]; j-- {
-			a[j], a[j-1] = a[j-1], a[j]
-		}
-	}
-}
+const autoRetryCooldownMinutes = 15
 
 func (s *Store) ArchivedBefore(minutes int) []map[string]any {
+	// auto_failed 冷却 15 分钟后允许重试（瞬时 CD2/网络抖动不应永久放弃）；
+	// no_source 仍在库索引重新出现该 tmdb 目录后重试。
 	return s.query(`SELECT * FROM items WHERE state='archived' AND archived_at IS NOT NULL
 		AND archived_at <= datetime('now', ?)
-		AND (note IS NULL OR (note NOT LIKE '%auto_failed%'
+		AND (note IS NULL OR ((note NOT LIKE 'auto_failed:%' OR updated_at <= datetime('now', ?))
 		  AND (note NOT LIKE '%no_source%'
 		       OR EXISTS(SELECT 1 FROM library_cache lc WHERE lc.tmdb_id=items.tmdb_id))))
-		ORDER BY archived_at`, fmt.Sprintf("-%d minutes", minutes))
+		ORDER BY archived_at`, fmt.Sprintf("-%d minutes", minutes), fmt.Sprintf("-%d minutes", autoRetryCooldownMinutes))
+}
+
+// FinishedForRetry 返回卡在 finished（上次转存/再分享失败）超过指定分钟数的条目。
+func (s *Store) FinishedForRetry(minutes int) []map[string]any {
+	return s.query(`SELECT * FROM items WHERE state='finished' AND updated_at <= datetime('now', ?)
+		ORDER BY updated_at LIMIT 50`, fmt.Sprintf("-%d minutes", minutes))
 }
 
 func (s *Store) GetItem(tmdbID int64) map[string]any {
@@ -407,7 +415,7 @@ func (s *Store) ListItems(limit int) []map[string]any {
 		    AND a.kind IN ('reshare','transfer') ORDER BY a.id DESC LIMIT 1) AS rs_result,
 		 (SELECT a.detail FROM actions a WHERE a.tmdb_id=i.tmdb_id
 		    AND a.kind IN ('reshare','transfer') ORDER BY a.id DESC LIMIT 1) AS rs_detail,
-		 (SELECT m.season || '|' || IFNULL(m.episode,'') || '|' || IFNULL(m.episode_end,'')
+		 (SELECT IFNULL(m.season,'') || '|' || IFNULL(m.episode,'') || '|' || IFNULL(m.episode_end,'')
 		         || '|' || IFNULL(m.state,'') || '|' || IFNULL(m.spec,'')
 		         || '|' || IFNULL(m.size_text,'') || '|' || IFNULL(m.files,'')
 		         || '|' || IFNULL(m.msg_date,'')

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"os"
 	"strings"
@@ -11,11 +10,12 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/metadata"
 )
 
 // rawCodec 透传手写 protobuf 字节，不需要 protoc 生成代码。
+// Name 必须保持 "proto"：gRPC 会把它作为 content-subtype 发给服务端，且字节本身是标准 protobuf wire 格式。
+// 只通过 grpc.ForceCodec 作用于 CD2 连接，禁止全局 RegisterCodec 覆盖内置 proto 编解码器。
 type rawCodec struct{}
 
 func (rawCodec) Name() string { return "proto" }
@@ -36,8 +36,6 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 	*p = data
 	return nil
 }
-
-func init() { encoding.RegisterCodec(rawCodec{}) }
 
 func pbVarint(n uint64) []byte {
 	var out []byte
@@ -213,21 +211,3 @@ func (c *Cd2Client) Delete(paths []string) (bool, string) {
 	}
 	return ok, pbFirstStr(d, 2)
 }
-
-func (c *Cd2Client) Stat() (bool, string) {
-	conn, err := c.channel()
-	if err != nil {
-		return false, fmt.Sprint(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	var req []byte
-	var resp []byte
-	if err := conn.Invoke(ctx, "/clouddrive.CloudDriveFileSrv/GetSystemInfo", &req, &resp); err != nil {
-		return false, truncate(err.Error(), 120)
-	}
-	d := pbDecode(resp)
-	return true, fmt.Sprintf("version_field3=%v user=%s", d[3], pbFirstStr(d, 2))
-}
-
-var _ = binary.LittleEndian

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type Pipeline struct {
 	Notifier    func(string)
 	LinkResolve func(botRef string, tmdbID int64, title string) (string, string)
 	lock        sync.Mutex
+	cleanupMu   sync.Mutex
 	catMu       sync.RWMutex
 }
 
@@ -318,13 +320,19 @@ func (p *Pipeline) judgeLocked(tmdbID int64, trigger string, msg map[string]any)
 		p.logAction("judge", tmdbID, "", detail, "not_finished")
 		return result
 	}
-	p.anyTouch(tmdbID, map[string]any{"state": "finished", "finished_at": "now", "note": reason, "local_path": localPath})
+	// 已转存/已清理的条目重复判完结时不倒退 state（避免丢失自动清理资格）
+	curState := asStr(item["state"])
+	finFields := map[string]any{"finished_at": "now", "note": reason, "local_path": localPath}
+	if curState != "archived" && curState != "cleaned" {
+		finFields["state"] = "finished"
+	}
+	p.anyTouch(tmdbID, finFields)
 	p.logAction("judge", tmdbID, "", detail, "finished")
 
 	if p.Cfg.Finish.AlwaysReshare || localPath == "" {
 		tr := p.planTransfer(tmdbID, item, msg)
 		result["actions"] = append(result["actions"].([]any), tr)
-		if ok, _ := tr["ok"].(bool); ok && tr["dry_run"] != true {
+		if ok, _ := tr["ok"].(bool); ok && tr["dry_run"] != true && curState != "cleaned" {
 			p.anyTouch(tmdbID, map[string]any{"state": "archived", "archived_at": "now"})
 		}
 	}
@@ -379,7 +387,14 @@ func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[strin
 			reason = "ed2k_skip"
 		}
 		p.logAction("transfer_plan", tmdbID, "", fmt.Sprintf("%s | %s", link, reason), reason)
-		p.anyTouch(tmdbID, map[string]any{"state": "skipped", "note": reason})
+		st := asStr(item["state"])
+		if fresh := p.Store.GetItem(tmdbID); fresh != nil {
+			st = asStr(fresh["state"])
+		}
+		// 已转存(archived)或已清理(cleaned)的条目不能被后来的 ed2k/非 115 消息覆盖主状态
+		if st != "archived" && st != "cleaned" {
+			p.anyTouch(tmdbID, map[string]any{"state": "skipped", "note": reason})
+		}
 		return map[string]any{"kind": "transfer", "ok": false, "reason": reason, "link": link}
 	}
 	target := p.targetFor(item)
@@ -519,18 +534,48 @@ func (p *Pipeline) RescanLibrary() int {
 func (p *Pipeline) CheckHotItems(limit int) []map[string]any {
 	items := p.Store.ListItems(limit)
 	out := []map[string]any{}
+	seen := map[int64]bool{}
 	for _, it := range items {
 		if asStr(it["state"]) == "watching" {
-			out = append(out, p.Judge(asInt(it["tmdb_id"]), "scheduled", nil))
+			tid := asInt(it["tmdb_id"])
+			seen[tid] = true
+			out = append(out, p.Judge(tid, "scheduled", nil))
+		}
+	}
+	// 判完结后转存/再分享失败会停在 finished：冷却 15 分钟以上的条目在完结巡检时重试
+	for _, it := range p.Store.FinishedForRetry(autoRetryCooldownMinutes) {
+		tid := asInt(it["tmdb_id"])
+		if seen[tid] {
+			continue
+		}
+		if p.Cfg.Finish.AlwaysReshare || asStr(it["local_path"]) == "" {
+			out = append(out, p.Judge(tid, "transfer_retry", nil))
 		}
 	}
 	return out
 }
 
 func (p *Pipeline) CleanupExecute(tmdbIDs []int64) map[string]any {
+	// 串行化手动与自动清理，避免并发删同一目录或互相覆盖 note
+	p.cleanupMu.Lock()
+	defer p.cleanupMu.Unlock()
 	plan := p.cleanupPlan(tmdbIDs)
 	accepted, _ := plan["accepted"].([]map[string]any)
+	rejected, _ := plan["rejected"].([]map[string]any)
 	results := p.Cleaner.Execute(accepted)
+	accN := map[int64]int{}
+	delN := map[int64]int{}
+	rejN := map[int64]int{}
+	for _, a := range accepted {
+		if tid := asInt(a["tmdb_id"]); tid != 0 {
+			accN[tid]++
+		}
+	}
+	for _, x := range rejected {
+		if tid := asInt(x["tmdb_id"]); tid != 0 {
+			rejN[tid]++
+		}
+	}
 	for _, r := range results {
 		tid := asInt(r["tmdb_id"])
 		var tidAny any
@@ -539,7 +584,12 @@ func (p *Pipeline) CleanupExecute(tmdbIDs []int64) map[string]any {
 		}
 		p.logAction("cleanup", tidAny, asStr(r["path"]), fmt.Sprintf("%s | %s", asStr(r["size"]), asStr(r["result"])), "ok")
 		if asStr(r["result"]) == "deleted" && tid != 0 {
-			// 清掉过期 note（no_source / auto_failed 等），避免页面状态提示与实际不符
+			delN[tid]++
+		}
+	}
+	// 只有该条目本次计划内目录全部删除成功才标 cleaned（部分成功保持 archived 以便续删剩余目录）
+	for tid := range accN {
+		if accN[tid] > 0 && delN[tid] == accN[tid] && rejN[tid] == 0 {
 			p.anyTouch(tid, map[string]any{"state": "cleaned", "cleaned_at": "now", "note": nil})
 		}
 	}
@@ -580,20 +630,16 @@ func (p *Pipeline) AutoCleanup() []map[string]any {
 			log.Printf("INFO pipeline | 自动清理跳过 tmdb=%d：%s", tid, note)
 			continue
 		}
-		log.Printf("INFO pipeline | 自动清理 tmdb=%d %v", tid, r["title"])
-		deleted := false
+		if item := p.Store.GetItem(tid); item != nil && asStr(item["state"]) == "cleaned" {
+			log.Printf("INFO pipeline | 自动清理完成 tmdb=%d %v", tid, r["title"])
+			continue
+		}
+		vals := []string{}
 		for _, x := range results {
-			if asStr(x["result"]) == "deleted" {
-				deleted = true
-			}
+			vals = append(vals, asStr(x["result"]))
 		}
-		if !deleted {
-			vals := []string{}
-			for _, x := range results {
-				vals = append(vals, asStr(x["result"]))
-			}
-			p.anyTouch(tid, map[string]any{"note": "auto_failed:" + truncate(strings.Join(vals, ","), 80)})
-		}
+		p.anyTouch(tid, map[string]any{"note": "auto_failed:" + truncate(strings.Join(vals, ","), 80)})
+		log.Printf("INFO pipeline | 自动清理未全部完成 tmdb=%d %v: %s", tid, r["title"], strings.Join(vals, ","))
 	}
 	return out
 }
@@ -609,7 +655,15 @@ func (p *Pipeline) CheckShares(limit int) []map[string]any {
 	for _, r := range rows {
 		tid := asInt(r["tmdb_id"])
 		state, detail, meta := checkShare(asStr(r["share_url"]))
-		p.Store.SetShare(tid, nil, &state, &detail, &meta.Expire, &meta.Vio)
+		switch state {
+		case "ok":
+			p.Store.SetShare(tid, nil, &state, &detail, &meta.Expire, &meta.Vio)
+		case "gone":
+			p.Store.SetShare(tid, nil, &state, &detail, nil, nil)
+		default:
+			// unknown（网络/限流等）：保留原状态与检查时间以便下轮尽快复查，只记错误说明
+			p.Store.SetShare(tid, nil, nil, &detail, nil, nil)
+		}
 		out = append(out, map[string]any{
 			"tmdb_id": tid, "state": state, "detail": detail, "expire": meta.Expire, "vio": meta.Vio,
 		})
@@ -636,7 +690,8 @@ func (p *Pipeline) pendingArchive(tmdbID int64) string {
 			"/CloudNAS/CloudDrive/115open/归档/整理",
 		}
 	}
-	tag := fmt.Sprintf("tmdb-%d", tmdbID)
+	// 加数字边界：tmdb-999 不能匹配到 {tmdb-9999}
+	tag := regexp.MustCompile(fmt.Sprintf(`(?i)tmdb-%d([^0-9]|$)`, tmdbID))
 	for _, root := range dirs {
 		entries, err := os.ReadDir(root)
 		if err != nil {
@@ -644,7 +699,7 @@ func (p *Pipeline) pendingArchive(tmdbID int64) string {
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if !strings.Contains(name, tag) {
+			if !tag.MatchString(name) {
 				continue
 			}
 			pp := filepath.Join(root, name)
@@ -721,39 +776,56 @@ func (p *Pipeline) cleanupPlan(tmdbIDs []int64) map[string]any {
 			if sk == nil || asStr(sk) == "" {
 				sk = "(无)"
 			}
-			skipped = append(skipped, map[string]any{"path": sk, "reason": "not_archived", "state": item["state"]})
+			skipped = append(skipped, map[string]any{"path": sk, "tmdb_id": tid, "reason": "not_archived", "state": item["state"]})
 			continue
 		}
 		lib := p.Store.FindLibrary(tid)
-		if len(lib) > 0 && ccfg.WaitArchive {
+		if len(lib) == 0 {
+			continue
+		}
+		// pendingArchive 是网盘级保护，对同一 tmdb 的所有目录生效；dirRecent 逐目录独立判断
+		if ccfg.WaitArchive {
 			if pend := p.pendingArchive(tid); pend != "" {
-				skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "pending_archive", "pending": pend})
+				for _, r := range lib {
+					skipped = append(skipped, map[string]any{"path": r["path"], "tmdb_id": tid, "reason": "pending_archive", "pending": pend})
+				}
 				continue
 			}
 		}
-		if len(lib) > 0 && ccfg.QuietMinutes > 0 && dirRecent(asStr(lib[0]["path"]), ccfg.QuietMinutes) {
-			skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "recent_change", "minutes": ccfg.QuietMinutes})
-			continue
-		}
 		archived := st == "archived" || st == "cleaned"
-		if ccfg.RequireComplete && len(lib) > 0 && !archived {
+		if ccfg.RequireComplete && !archived {
 			var cnt int64
 			if es := p.Emby.episodeStat(tid, asStr(item["title"])); es != nil && es.Valid > 0 {
 				cnt = int64(es.Valid)
 			} else {
-				cnt = int64(countEpisodes(asStr(lib[0]["path"]))["episodes"])
+				for _, r := range lib {
+					n := int64(countEpisodes(asStr(r["path"]))["episodes"])
+					if n > cnt {
+						cnt = n
+					}
+				}
 			}
 			var total int64
 			if info, err := p.TMDB.TV(tid); err == nil && info != nil {
 				total = info.NumberOfEpisodes
 			}
 			if total > 0 && cnt < total {
-				skipped = append(skipped, map[string]any{"path": lib[0]["path"], "reason": "incomplete", "local": cnt, "tmdb": total})
+				for _, r := range lib {
+					skipped = append(skipped, map[string]any{"path": r["path"], "tmdb_id": tid, "reason": "incomplete", "local": cnt, "tmdb": total})
+				}
 				continue
 			}
 		}
 		for _, r := range lib {
-			entries = append(entries, pathTid{asStr(r["path"]), tid})
+			pth := asStr(r["path"])
+			if pth == "" {
+				continue
+			}
+			if ccfg.QuietMinutes > 0 && dirRecent(pth, ccfg.QuietMinutes) {
+				skipped = append(skipped, map[string]any{"path": pth, "tmdb_id": tid, "reason": "recent_change", "minutes": ccfg.QuietMinutes})
+				continue
+			}
+			entries = append(entries, pathTid{pth, tid})
 		}
 	}
 	raw := make([]string, 0, len(entries))
@@ -764,6 +836,9 @@ func (p *Pipeline) cleanupPlan(tmdbIDs []int64) map[string]any {
 	}
 	accepted, rejected := p.Cleaner.Plan(raw)
 	for _, item := range accepted {
+		item["tmdb_id"] = tidOf[asStr(item["path"])]
+	}
+	for _, item := range rejected {
 		item["tmdb_id"] = tidOf[asStr(item["path"])]
 	}
 	rejected = append(rejected, skipped...)

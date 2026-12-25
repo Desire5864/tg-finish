@@ -1,7 +1,8 @@
 app:
   host: 0.0.0.0
   port: 8897
-  # 非空时所有请求必须带 ?token=xxx 或 X-Token 头；留空则只允许局域网/本机访问
+  # 非空时所有 API 请求必须带 X-Token 头或 ?token=xxx（/healthz 除外）；留空则只允许局域网/本机访问。
+  # 也可通过环境变量 AUTH_TOKEN 注入；POST 一律要求 JSON Content-Type 且禁止跨站来源。
   auth_token: ""
   data_dir: /data
 

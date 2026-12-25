@@ -194,6 +194,7 @@ func loadConfig() Config {
 	envStr(&cfg.Transfer.NanSharePass, "NS_PASS")
 	envStr(&cfg.Library.APIKey, "EMBY_KEY")
 	envStr(&cfg.Library.URL, "EMBY_URL")
+	envStr(&cfg.App.AuthToken, "AUTH_TOKEN")
 	if v := os.Getenv("PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.App.Port = n
@@ -203,10 +204,7 @@ func loadConfig() Config {
 		cfg.TMDB.Proxy = cfg.TG.Proxy
 	}
 	if cfg.Cleanup.Backend == "" {
-		cfg.Cleanup.Backend = "fuse"
-	}
-	if cfg.Notify.TGChat == "" {
-		cfg.Notify.TGChat = ""
+		cfg.Cleanup.Backend = "cd2"
 	}
 	if cfg.Library.HotDir == "" {
 		cfg.Library.HotDir = "正在热更"

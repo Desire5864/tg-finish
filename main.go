@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -118,6 +119,17 @@ func main() {
 			shareEvery = 30 * time.Minute
 		}
 		lastScan, lastCheck, lastShare := time.Now(), time.Now(), time.Now()
+		// 各定时任务独立并发执行且各自防重入，避免分享巡检/扫描/换链把 30s 清理节拍一起拖住
+		var scanRun, checkRun, shareRun, cleanRun atomic.Bool
+		launch := func(name string, flag *atomic.Bool, fn func()) {
+			if !flag.CompareAndSwap(false, true) {
+				return
+			}
+			go func() {
+				defer flag.Store(false)
+				safeRun(name, fn)
+			}()
+		}
 		tk := time.NewTicker(30 * time.Second)
 		defer tk.Stop()
 		for {
@@ -127,18 +139,18 @@ func main() {
 			case now := <-tk.C:
 				if now.Sub(lastShare) >= shareEvery {
 					lastShare = now
-					safeRun("分享巡检", func() { pipe.CheckShares(8) })
+					launch("分享巡检", &shareRun, func() { pipe.CheckShares(8) })
 				}
 				if now.Sub(lastScan) >= scanEvery {
 					lastScan = now
-					safeRun("定时扫描", func() { pipe.RescanLibrary() })
+					launch("定时扫描", &scanRun, func() { pipe.RescanLibrary() })
 				}
 				if now.Sub(lastCheck) >= checkEvery {
 					lastCheck = now
-					safeRun("完结巡检", func() { pipe.CheckHotItems(50) })
+					launch("完结巡检", &checkRun, func() { pipe.CheckHotItems(50) })
 				}
 				if cfg.Cleanup.Auto {
-					safeRun("自动清理", func() { pipe.AutoCleanup() })
+					launch("自动清理", &cleanRun, func() { pipe.AutoCleanup() })
 				}
 			}
 		}

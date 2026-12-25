@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,11 +17,8 @@ const shareUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 var reSharePath = regexp.MustCompile(`/s/([A-Za-z0-9_-]+)`)
 
 var shareHTTP = &http.Client{
-	Timeout: 12 * time.Second,
-	Transport: &http.Transport{
-		Proxy:           nil,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	},
+	Timeout:   12 * time.Second,
+	Transport: &http.Transport{Proxy: nil}, // 启用系统 CA 证书校验
 }
 
 type ShareMeta struct {

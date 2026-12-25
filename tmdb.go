@@ -4,11 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -189,7 +186,3 @@ func truncate(s string, n int) string {
 	}
 	return string(r[:n])
 }
-
-var _ = log.Printf
-var _ = strconv.Itoa
-var _ = strings.TrimSpace
