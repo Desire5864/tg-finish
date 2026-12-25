@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -129,6 +130,7 @@ type Cd2Client struct {
 	Addr    string
 	Token   string
 	Timeout time.Duration
+	mu      sync.Mutex
 	conn    *grpc.ClientConn
 }
 
@@ -144,6 +146,8 @@ func NewCd2Client() *Cd2Client {
 func (c *Cd2Client) Ready() bool { return c.Token != "" }
 
 func (c *Cd2Client) channel() (*grpc.ClientConn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.conn != nil {
 		return c.conn, nil
 	}
@@ -159,6 +163,8 @@ func (c *Cd2Client) channel() (*grpc.ClientConn, error) {
 }
 
 func (c *Cd2Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.conn != nil {
 		c.conn.Close()
 		c.conn = nil

@@ -49,7 +49,7 @@ func TestPlanTransferSkipsEd2k(t *testing.T) {
 	cfg.Transfer.Enabled = true
 	cfg.Transfer.DryRun = false
 	cfg.Transfer.Strategy = "reshare"
-	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
+	pipe := NewPipeline(&cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
 		NewCleaner(cfg.Cleanup, func(s string) bool { return parseDirName(filepath.Base(s)) != nil }))
 	link := "https://telegra.ph/天是红河岸-FBNAYW-12-17-12-17"
 	st.TouchItem(314054, map[string]any{"title": "天是红河岸", "year": int64(2026), "category": "日漫", "state": "finished"})

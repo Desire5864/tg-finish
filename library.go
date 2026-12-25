@@ -59,6 +59,7 @@ func scanLibrary(root, hotDir string) ([]LibraryRow, error) {
 	if _, err := os.ReadDir(abs); err != nil {
 		return nil, fmt.Errorf("库根目录不可读: %s (%v)", abs, err)
 	}
+	var walkErr error
 	var walk func(path string, depth int)
 	walk = func(path string, depth int) {
 		if depth > maxDepth {
@@ -66,7 +67,8 @@ func scanLibrary(root, hotDir string) ([]LibraryRow, error) {
 		}
 		entries, err := os.ReadDir(path)
 		if err != nil {
-			log.Printf("WARN library | 读取失败 %s: %v", path, err)
+			walkErr = fmt.Errorf("读取失败 %s: %w", path, err)
+			log.Printf("WARN library | %v", walkErr)
 			return
 		}
 		for _, e := range entries {
@@ -100,6 +102,10 @@ func scanLibrary(root, hotDir string) ([]LibraryRow, error) {
 		}
 	}
 	walk(abs, 0)
+	if walkErr != nil {
+		// 子目录读取失败时返回错误，禁止用不完整扫描结果覆盖旧索引
+		return nil, walkErr
+	}
 	return rows, nil
 }
 

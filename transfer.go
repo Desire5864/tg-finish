@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,10 +50,23 @@ type NanShareAdapter struct {
 	Strategy   string
 	FolderMap  map[string]string
 	Timeout    int
+	mu         sync.Mutex
 	token      string
 	folders    []map[string]any
 	foldersSet bool
 	client     *http.Client
+}
+
+func (n *NanShareAdapter) getToken() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.token
+}
+
+func (n *NanShareAdapter) setToken(t string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.token = t
 }
 
 func NewNanShareAdapter(cfg TransferConfig) *NanShareAdapter {
@@ -101,8 +115,8 @@ func (n *NanShareAdapter) requestDepth(method, path string, body any, params map
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if n.token != "" {
-		req.Header.Set("Authorization", "Bearer "+n.token)
+	if tok := n.getToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := n.client.Do(req)
 	if err != nil {
@@ -137,7 +151,7 @@ func (n *NanShareAdapter) Login() bool {
 	data, _ := d["data"].(map[string]any)
 	tok := asStr(data["token"])
 	if tok != "" {
-		n.token = tok
+		n.setToken(tok)
 		return true
 	}
 	log.Printf("WARN transfer | NanShare 登录无 token: %s", truncate(fmt.Sprint(d), 200))
@@ -172,7 +186,7 @@ func (n *NanShareAdapter) ensurePath(segments []string) (string, error) {
 		}
 		hit := ""
 		for _, f := range n.listFolders(cid) {
-			if asStr(f["name"]) == seg && (f["is_dir"] == nil || f["is_dir"] == true) {
+			if asStr(f["name"]) == seg && (f["is_dir"] == nil || f["is_dir"] == true || asInt(f["is_dir"]) != 0) {
 				hit = asStr(f["cid"])
 				break
 			}
@@ -199,7 +213,7 @@ func (n *NanShareAdapter) ensurePath(segments []string) (string, error) {
 }
 
 func (n *NanShareAdapter) TransferShare(link, password, targetRel string) TransferResult {
-	if n.token == "" && !n.Login() {
+	if n.getToken() == "" && !n.Login() {
 		return TransferResult{false, "auth_failed", "NanShare 登录失败", nil}
 	}
 	rel := strings.ReplaceAll(targetRel, "\\", "/")
@@ -241,20 +255,28 @@ func jsonBool(d map[string]any, keys ...string) bool {
 }
 
 func (n *NanShareAdapter) ShareFolders() []map[string]any {
+	n.mu.Lock()
 	if n.foldersSet {
-		return n.folders
+		out := n.folders
+		n.mu.Unlock()
+		return out
 	}
-	if n.token == "" && !n.Login() {
-		n.folders = nil
-		n.foldersSet = true
-		return n.folders
+	n.mu.Unlock()
+	if n.getToken() == "" && !n.Login() {
+		n.mu.Lock()
+		n.folders, n.foldersSet = nil, true
+		out := n.folders
+		n.mu.Unlock()
+		return out
 	}
 	d, err := n.request("GET", "/api/strm/share/config", nil, nil)
 	if err != nil {
 		log.Printf("WARN transfer | 读取分享 STRM 目录失败: %v", err)
-		n.folders = nil
-		n.foldersSet = true
-		return n.folders
+		n.mu.Lock()
+		n.folders, n.foldersSet = nil, true
+		out := n.folders
+		n.mu.Unlock()
+		return out
 	}
 	data, _ := d["data"].(map[string]any)
 	arr, _ := data["strm_folders"].([]any)
@@ -264,9 +286,10 @@ func (n *NanShareAdapter) ShareFolders() []map[string]any {
 			out = append(out, m)
 		}
 	}
-	n.folders = out
-	n.foldersSet = true
-	return n.folders
+	n.mu.Lock()
+	n.folders, n.foldersSet = out, true
+	n.mu.Unlock()
+	return out
 }
 
 func (n *NanShareAdapter) ResolveShareIndex(category string) (int, string) {
@@ -287,7 +310,7 @@ func (n *NanShareAdapter) ResolveShareIndex(category string) (int, string) {
 }
 
 func (n *NanShareAdapter) SubmitShareStrm(link string, reshare bool, pathIndex int) TransferResult {
-	if n.token == "" && !n.Login() {
+	if n.getToken() == "" && !n.Login() {
 		return TransferResult{false, "auth_failed", "NanShare 登录失败", nil}
 	}
 	d, err := n.request("POST", "/api/strm/share/submit", map[string]any{

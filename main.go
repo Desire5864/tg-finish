@@ -93,7 +93,8 @@ func main() {
 	adapter := buildTransfer(cfg.Transfer)
 	log.Printf("INFO main | 转存适配器: %s (enabled=%v dry_run=%v)", adapter.Name(), cfg.Transfer.Enabled, cfg.Transfer.DryRun)
 
-	pipe := NewPipeline(cfg, store, tmdb, adapter, cleaner)
+	pipe := NewPipeline(&cfg, store, tmdb, adapter, cleaner)
+	svc := NewTGService(&cfg, store, pipe) // 构造时注册 LinkResolve/Notifier，避免并发写 pipeline 回调
 
 	// 启动即扫一次本地库
 	safeRun("启动扫描本地库", func() { pipe.RescanLibrary() })
@@ -149,7 +150,6 @@ func main() {
 			if ctx.Err() != nil {
 				return
 			}
-			svc := NewTGService(&cfg, store, pipe)
 			if cfg.TG.APIID == 0 || cfg.TG.APIHash == "" {
 				log.Printf("WARN main | 未配置 TG_API_ID / TG_API_HASH，TG 监听跳过")
 			} else {

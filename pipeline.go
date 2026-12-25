@@ -21,7 +21,7 @@ type MsgRec struct {
 }
 
 type Pipeline struct {
-	Cfg         Config
+	Cfg         *Config // 与 WebServer 共享同一份配置，分类保存后才能立即生效
 	Store       *Store
 	TMDB        *TMDB
 	Adapter     Adapter
@@ -30,13 +30,29 @@ type Pipeline struct {
 	Notifier    func(string)
 	LinkResolve func(botRef string, tmdbID int64, title string) (string, string)
 	lock        sync.Mutex
+	catMu       sync.RWMutex
 }
 
-func NewPipeline(cfg Config, store *Store, tmdb *TMDB, adapter Adapter, cleaner *Cleaner) *Pipeline {
+func NewPipeline(cfg *Config, store *Store, tmdb *TMDB, adapter Adapter, cleaner *Cleaner) *Pipeline {
 	return &Pipeline{
 		Cfg: cfg, Store: store, TMDB: tmdb, Adapter: adapter, Cleaner: cleaner,
 		Emby: NewEmbyClient(cfg.Library),
 	}
+}
+
+func (p *Pipeline) Categories() (inc, exc []string) {
+	p.catMu.RLock()
+	defer p.catMu.RUnlock()
+	inc = append([]string(nil), p.Cfg.Finish.IncludeCategories...)
+	exc = append([]string(nil), p.Cfg.Finish.ExcludeCategories...)
+	return inc, exc
+}
+
+func (p *Pipeline) SetCategories(inc, exc []string) {
+	p.catMu.Lock()
+	defer p.catMu.Unlock()
+	p.Cfg.Finish.IncludeCategories = append([]string{}, inc...)
+	p.Cfg.Finish.ExcludeCategories = append([]string{}, exc...)
 }
 
 func jsonStr(v any) string {
@@ -104,8 +120,7 @@ func (p *Pipeline) HandleMessage(rec MsgRec, skipJudge bool) *Parsed {
 		p.logAction("category_skip", tmdbID, "", "分类=纪录片 但消息是电影（纪录片只要剧集）", "skipped")
 		return parsed
 	}
-	inc := p.Cfg.Finish.IncludeCategories
-	exc := p.Cfg.Finish.ExcludeCategories
+	inc, exc := p.Categories()
 	var bad []string
 	for _, g := range parsed.Genres {
 		for _, gx := range p.Cfg.Finish.ExcludeGenres {
@@ -172,8 +187,7 @@ func (p *Pipeline) allowedCategory(msg map[string]any) (bool, string) {
 		return false, "no_message"
 	}
 	cat := asStr(msg["category"])
-	inc := p.Cfg.Finish.IncludeCategories
-	exc := p.Cfg.Finish.ExcludeCategories
+	inc, exc := p.Categories()
 	var bad []string
 	for _, g := range msgGenres(msg) {
 		if containsStr(p.Cfg.Finish.ExcludeGenres, g) {
@@ -525,7 +539,8 @@ func (p *Pipeline) CleanupExecute(tmdbIDs []int64) map[string]any {
 		}
 		p.logAction("cleanup", tidAny, asStr(r["path"]), fmt.Sprintf("%s | %s", asStr(r["size"]), asStr(r["result"])), "ok")
 		if asStr(r["result"]) == "deleted" && tid != 0 {
-			p.anyTouch(tid, map[string]any{"state": "cleaned", "cleaned_at": "now"})
+			// 清掉过期 note（no_source / auto_failed 等），避免页面状态提示与实际不符
+			p.anyTouch(tid, map[string]any{"state": "cleaned", "cleaned_at": "now", "note": nil})
 		}
 	}
 	return map[string]any{"plan": plan, "results": results}

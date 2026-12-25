@@ -204,8 +204,7 @@ func (s *WebServer) handleCategoriesGet(w http.ResponseWriter) {
 		counts[c] = asInt(r["count"])
 		order = append(order, c)
 	}
-	inc := s.cfg.Finish.IncludeCategories
-	exc := s.cfg.Finish.ExcludeCategories
+	inc, exc := s.pipeline.Categories()
 	add := func(c string) {
 		if _, ok := counts[c]; !ok {
 			counts[c] = 0
@@ -274,8 +273,7 @@ func (s *WebServer) handleCategoriesPost(w http.ResponseWriter, r *http.Request)
 			exc = append(exc, x)
 		}
 	}
-	s.cfg.Finish.IncludeCategories = inc
-	s.cfg.Finish.ExcludeCategories = exc
+	s.pipeline.SetCategories(inc, exc)
 	ib, _ := json.Marshal(inc)
 	eb, _ := json.Marshal(exc)
 	s.store.SetKV("include_categories", string(ib))

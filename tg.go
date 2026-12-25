@@ -66,7 +66,28 @@ func NewTGService(cfg *Config, store *Store, pipeline *Pipeline) *TGService {
 	if b, err := os.ReadFile(t.cachePath); err == nil {
 		_ = json.Unmarshal(b, &t.cache)
 	}
+	// 回调只注册一次；断线重连时不再改写 pipeline 字段，避免与 HTTP 线程数据竞争
+	pipeline.LinkResolve = func(botRef string, tmdbID int64, title string) (string, string) {
+		bot, start, _ := strings.Cut(botRef, "|")
+		return t.FetchLink(bot, start, tmdbID, title)
+	}
+	pipeline.Notifier = func(text string) {
+		if !t.cfg.Notify.Enabled || t.cfg.Notify.TGChat == "" {
+			return
+		}
+		wctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := t.SendTo(wctx, t.cfg.Notify.TGChat, text); err != nil {
+			log.Printf("WARN tg | 通知失败: %v", err)
+		}
+	}
 	return t
+}
+
+func (t *TGService) getAPI() *tg.Client {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.api
 }
 
 func (t *TGService) saveCache() {
@@ -220,7 +241,9 @@ func migrateTelethonSession(sessPath string) error {
 	if err != nil {
 		return err
 	}
-	_ = os.WriteFile(sessPath+".telethon.bak", mustRead(sessPath), 0o600)
+	if err := os.WriteFile(sessPath+".telethon.bak", mustRead(sessPath), 0o600); err != nil {
+		return fmt.Errorf("备份旧 session 失败（拒绝覆盖）: %w", err)
+	}
 	if err := os.WriteFile(sessPath, b, 0o600); err != nil {
 		return err
 	}
@@ -258,7 +281,9 @@ func (t *TGService) Run(ctx context.Context) error {
 	}
 	client := telegram.NewClient(t.cfg.TG.APIID, t.cfg.TG.APIHash, t.cfg.clientOptions())
 	return client.Run(ctx, func(ctx context.Context) error {
+		t.mu.Lock()
 		t.api = client.API()
+		t.mu.Unlock()
 		status, err := client.Auth().Status(ctx)
 		if err != nil {
 			return err
@@ -273,20 +298,6 @@ func (t *TGService) Run(ctx context.Context) error {
 		}
 		if err := t.loadDialogs(ctx); err != nil {
 			log.Printf("WARN tg | 读取会话列表失败: %v", err)
-		}
-		t.pipeline.LinkResolve = func(botRef string, tmdbID int64, title string) (string, string) {
-			bot, start, _ := strings.Cut(botRef, "|")
-			return t.FetchLink(bot, start, tmdbID, title)
-		}
-		t.pipeline.Notifier = func(text string) {
-			if !t.cfg.Notify.Enabled || t.cfg.Notify.TGChat == "" {
-				return
-			}
-			wctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := t.SendTo(wctx, t.cfg.Notify.TGChat, text); err != nil {
-				log.Printf("WARN tg | 通知失败: %v", err)
-			}
 		}
 		startFrom := parseStartFrom(t.cfg.TG.StartFrom)
 		channels := t.cfg.TG.Channels
@@ -346,13 +357,17 @@ func channelPeerID(cfgCh int64) int64 {
 }
 
 func (t *TGService) loadDialogs(ctx context.Context) error {
+	api := t.getAPI()
+	if api == nil {
+		return errors.New("TG 客户端未就绪")
+	}
 	var offsetPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
 	offsetDate, offsetID, prevOffsetID := 0, 0, 0
 	for page := 0; page < 10; page++ {
 		req := &tg.MessagesGetDialogsRequest{
 			Limit: 100, OffsetPeer: offsetPeer, OffsetDate: offsetDate, OffsetID: offsetID,
 		}
-		resp, err := t.api.MessagesGetDialogs(ctx, req)
+		resp, err := api.MessagesGetDialogs(ctx, req)
 		if err != nil {
 			return err
 		}
@@ -473,7 +488,12 @@ func (t *TGService) catchUp(ctx context.Context, channels []int64, lastSeen map[
 			log.Printf("WARN tg | 找不到频道 peer: %d", ch)
 			continue
 		}
-		resp, err := t.api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: limit})
+		api := t.getAPI()
+		if api == nil {
+			log.Printf("WARN tg | TG 客户端未就绪: %d", ch)
+			continue
+		}
+		resp, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: limit})
 		if err != nil {
 			log.Printf("WARN tg | 拉取频道失败 %d: %v", ch, err)
 			continue
@@ -531,7 +551,11 @@ func (t *TGService) resolvePeerByUsername(ctx context.Context, username string) 
 		return p, nil
 	}
 	t.mu.Unlock()
-	res, err := t.api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
+	api := t.getAPI()
+	if api == nil {
+		return nil, errors.New("TG 客户端未就绪")
+	}
+	res, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 	if err != nil {
 		return nil, err
 	}
@@ -560,12 +584,16 @@ func randID() int64 {
 }
 
 func (t *TGService) SendTo(ctx context.Context, chat, text string) error {
+	api := t.getAPI()
+	if api == nil {
+		return errors.New("TG 客户端未就绪")
+	}
 	if strings.HasPrefix(chat, "@") || !isDigits(strings.TrimPrefix(chat, "-")) {
 		peer, err := t.resolvePeerByUsername(ctx, chat)
 		if err != nil {
 			return err
 		}
-		_, err = t.api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+		_, err = api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer: peer, Message: text, RandomID: randID(),
 		})
 		return err
@@ -581,7 +609,7 @@ func (t *TGService) SendTo(ctx context.Context, chat, text string) error {
 	if peer == nil {
 		return fmt.Errorf("未知通知目标 %s（请把 bot 换成 @username）", chat)
 	}
-	_, err := t.api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+	_, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 		Peer: peer, Message: text, RandomID: randID(),
 	})
 	return err
@@ -628,7 +656,8 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 		return e.URL, e.Password
 	}
 	t.cacheMu.Unlock()
-	if t.api == nil {
+	api := t.getAPI()
+	if api == nil {
 		log.Printf("WARN linkbot | TG 未连接")
 		return "", ""
 	}
@@ -640,7 +669,7 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 		return "", ""
 	}
 	tSend := time.Now()
-	if _, err := t.api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+	if _, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 		Peer: peer, Message: "/start " + startParam, RandomID: randID(),
 	}); err != nil {
 		log.Printf("WARN linkbot | 发送 /start 失败: %v", err)
@@ -651,7 +680,7 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 		deadline := time.Now().Add(wait)
 		for time.Now().Before(deadline) {
 			time.Sleep(2 * time.Second)
-			resp, err := t.api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: 8})
+			resp, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: 8})
 			if err != nil {
 				log.Printf("WARN linkbot | 轮询 bot 回复异常: %v", err)
 				continue
@@ -676,7 +705,7 @@ func (t *TGService) FetchLink(botUsername, startParam string, expectTmdb int64, 
 		}
 		if attempt == 1 {
 			log.Printf("INFO linkbot | bot %s 首轮未命中，重发一次 /start", botUsername)
-			_, _ = t.api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+			_, _ = api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 				Peer: peer, Message: "/start " + startParam, RandomID: randID(),
 			})
 		}
@@ -797,7 +826,9 @@ func runLogin(cfg *Config) error {
 		n, _ := f.Read(h)
 		f.Close()
 		if n > 0 && !strings.HasPrefix(strings.TrimSpace(string(h[:n])), "{") {
-			_ = os.WriteFile(cfg.TG.SessionFile+".telethon.bak", mustRead(cfg.TG.SessionFile), 0o600)
+			if err := os.WriteFile(cfg.TG.SessionFile+".telethon.bak", mustRead(cfg.TG.SessionFile), 0o600); err != nil {
+				return fmt.Errorf("备份旧 session 失败（拒绝覆盖）: %w", err)
+			}
 			_ = os.Remove(cfg.TG.SessionFile)
 		}
 	}

@@ -9,7 +9,7 @@ import (
 var (
 	reTitle = regexp.MustCompile(`^([^\s:：]+)\s*[:：]\s*(.+?)\s*\((\d{4})\)\s*\{tmdb-(\d+)\}(?:\s*S(\d{1,3})(?:E(\d{1,4}))?)?`)
 	reState = regexp.MustCompile(`^(完结|热更|全集|全\d+集|更新至)\s*(.*)$`)
-	reSize  = regexp.MustCompile(`(?i)体\s*积\**\s*[:：]\s*([\d.]+\s*[KMGT]B?)`)
+	reSize  = regexp.MustCompile(`(?i)体\s*积\**\s*[:：]\s*([\d.]+\s*[KMGT]i?B?)`)
 	reScore = regexp.MustCompile(`评\s*分\**\s*[:：]\s*(\d+(?:\.\d+)?)`)
 
 	reGimyTitle = regexp.MustCompile(`^\[([^\]]{1,6})\]\s*[:：]\s*(.+?)\s*\((\d{4})\)\s*$`)
@@ -17,7 +17,7 @@ var (
 	reGimyCat   = regexp.MustCompile(`(?m)分\s*类\s*[:：]\s*(.+)$`)
 	reGimyTMDB  = regexp.MustCompile(`(?i)TMDB\s*ID\s*[:：]\s*(\d+)`)
 	reGimyGenre = regexp.MustCompile(`(?m)类\s*型\s*[:：]\s*(.+)$`)
-	reGimySize  = regexp.MustCompile(`(?im)大\s*小\s*[:：]\s*([\d.]+\s*[KMGT]B)`)
+	reGimySize  = regexp.MustCompile(`(?im)大\s*小\s*[:：]\s*([\d.]+\s*[KMGT]i?B)`)
 	reGimyFiles = regexp.MustCompile(`文\s*件\s*[:：]\s*(\d+)\s*个`)
 	reGimyScore = regexp.MustCompile(`(?m)评\s*分\s*[:：]\s*(\d+(?:\.\d+)?)`)
 	reMovieURL  = regexp.MustCompile(`themoviedb\.org/movie/\d+`)
@@ -164,8 +164,8 @@ func parseMessage(text string) *Parsed {
 		return nil
 	}
 	raw := text
-	if len(raw) > 2000 {
-		raw = raw[:2000]
+	if rs := []rune(text); len(rs) > 2000 {
+		raw = string(rs[:2000]) // 按字符截断，避免把 UTF-8 多字节字符切坏
 	}
 	out := &Parsed{Genres: []string{}, Raw: raw}
 	lines := []string{}

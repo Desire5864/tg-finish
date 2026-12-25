@@ -162,7 +162,7 @@ func TestCleanupPlanAndAuto(t *testing.T) {
 	defer st.Close()
 	st.ReplaceLibrary([]LibraryRow{{Path: media, TmdbID: 9, Title: "片", Year: 2026, Category: "纪录片"}})
 	tm := NewTMDB(TMDBConfig{APIKey: "x"})
-	pipe := NewPipeline(cfg, st, tm, NullAdapter{}, cleaner)
+	pipe := NewPipeline(&cfg, st, tm, NullAdapter{}, cleaner)
 	st.TouchItem(9, map[string]any{"state": "finished", "title": "片", "category": "纪录片"})
 	plan := pipe.cleanupPlan([]int64{9})
 	if len(plan["accepted"].([]map[string]any)) != 0 {
@@ -217,7 +217,7 @@ func TestPendingArchiveAndQuiet(t *testing.T) {
 	defer st.Close()
 	st.ReplaceLibrary([]LibraryRow{{Path: media, TmdbID: 999, Title: "测试剧", Year: 2026, Category: "国产剧", IsHot: 1}})
 	st.TouchItem(999, map[string]any{"state": "archived", "title": "测试剧", "category": "国产剧"})
-	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{}, cleaner)
+	pipe := NewPipeline(&cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{}, cleaner)
 	plan := pipe.cleanupPlan([]int64{999})
 	if len(plan["accepted"].([]map[string]any)) != 0 || !hasReason(plan["rejected"], "pending_archive") {
 		t.Fatalf("pending 未拦: %v", plan)
@@ -240,7 +240,7 @@ func TestPendingArchiveAndQuiet(t *testing.T) {
 	cfg2 := cfg
 	cfg2.Cleanup.Backend = "cd2"
 	cleaner2 := NewCleaner(cfg2.Cleanup, func(p string) bool { return parseDirName(filepath.Base(p)) != nil })
-	pipe2 := NewPipeline(cfg2, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{}, cleaner2)
+	pipe2 := NewPipeline(&cfg2, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{}, cleaner2)
 	res := pipe2.CleanupExecute([]int64{999})
 	results := res["results"].([]map[string]any)
 	if len(results) == 0 || !strings.HasPrefix(asStr(results[0]["result"]), "failed:cd2") {
@@ -289,7 +289,7 @@ func TestDocumentaryOnlySeries(t *testing.T) {
 	defer st.Close()
 	cfg := testConfig()
 	cfg.Finish.IncludeCategories = []string{"纪录片"}
-	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
+	pipe := NewPipeline(&cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
 		NewCleaner(cfg.Cleanup, func(s string) bool { return parseDirName(filepath.Base(s)) != nil }))
 	pipe.HandleMessage(MsgRec{ChannelID: -1001, MsgID: 1, Text: sample, Bot: "gimy115_user_bot"}, false)
 	if len(st.ListItems(10)) != 0 {
@@ -319,7 +319,7 @@ func TestScanFailureKeepsLibrary(t *testing.T) {
 	cfg.Library.Root = root
 	st, _ := OpenStore(filepath.Join(tmp, "state.db"))
 	defer st.Close()
-	pipe := NewPipeline(cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
+	pipe := NewPipeline(&cfg, st, NewTMDB(TMDBConfig{APIKey: "x"}), NullAdapter{},
 		NewCleaner(cfg.Cleanup, func(s string) bool { return parseDirName(filepath.Base(s)) != nil }))
 	if n := pipe.RescanLibrary(); n != 1 {
 		t.Fatalf("首次扫描应 1 条，得到 %d", n)
