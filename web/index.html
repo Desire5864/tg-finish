@@ -313,6 +313,7 @@ const SHORT={incomplete:'集数不全',no_source:'未入索引',tmdb_missing:'TM
   not_archived:'未转存',auto_failed:'清理失败',
   ed2k_skip:'仅ED2K',not_115_share:'非115链接',documentary_movie:'纪录片电影'};
 const shortNote=n=>SHORT[String(n??'')]||cn(n);
+const sizeNum=s=>{const v=String(s??'').replace(/\s*[KMGT]i?B?\s*$/i,'').trim();return v||'—';};
 /* 动作类型中文化 */
 const KIND={reshare:'转存再分享',transfer:'转存',transfer_plan:'转存计划',judge:'完结判定',
   judge_skip:'判定跳过',cleanup:'清理源文件',library_scan:'库扫描',category_skip:'分类跳过',
@@ -496,7 +497,7 @@ async function loadItems(){
           +td('规格','c-spec','<div class="specwrap" title="'+esc(r.m_spec||'')+'">'
                +esc(r.m_spec||'—')+'</div>')
           +td('文件','c-files mono',esc(r.m_files||'—'))
-          +td('大小','c-size mono',esc(r.m_size||'—'))
+          +td('大小','c-size mono',esc(sizeNum(r.m_size)))
           +td('分类','c-cat',esc(r.category||'—'))
           +td('网盘','c-store','<div class="fxbox">'+prog+'</div>')
           +td('分享','c-share',shareTxt)
