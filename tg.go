@@ -796,11 +796,9 @@ func pickLink(m *tg.Message, expectTmdb int64, expectTitle string) (string, stri
 				continue
 			}
 			covered := u16Slice(text, ent.Offset, ent.Length)
-			if expectTmdb != 0 {
-				if !strings.Contains(covered, fmt.Sprintf("tmdb-%d", expectTmdb)) {
-					continue
-				}
-			} else if expectTitle != "" && !strings.Contains(covered, expectTitle) {
+			// 超链接锚文本常只写剧名或「领取链接」，不含 tmdb-xxxx；与裸链接一致按整条回复相关性判断，
+			// 同时保留正文明确提到其它 tmdb 编号时的防串剧拒绝逻辑。
+			if !(relevant(covered) || relevant(text) || !hasForeignTmdb(text, expectTmdb)) {
 				continue
 			}
 			pw := ""
