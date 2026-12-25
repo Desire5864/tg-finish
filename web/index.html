@@ -436,7 +436,11 @@ async function loadRecords(force){
     :'<div class="empty">当天没有转存/再分享记录</div>';
 }
 
-let itemDays = 1, itemDate = '';
+function localTodayStr(){
+  const d=new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+let itemDays = 1, itemDate = localTodayStr();
 function itemQuery(){
   if(itemDate) return '?date='+encodeURIComponent(itemDate);
   if(itemDays) return '?days='+itemDays;
@@ -505,25 +509,38 @@ document.addEventListener('DOMContentLoaded',()=>{
   const box=document.getElementById('item-filter');
   const din=document.getElementById('item-date');
   if(!box||!din) return;
+  const todayChip=()=>box.querySelector('button.chip[data-days="1"]');
+  // 初始即显示当天日期，但日期选择框保留可改选
+  din.value=localTodayStr();
+  itemDate=din.value;
   box.querySelectorAll('button.chip').forEach(b=>{
     b.onclick=()=>{
-      itemDays=parseInt(b.dataset.days||'0',10)||0;
-      itemDate='';
-      din.value='';
-      din.classList.remove('on');
+      const d=parseInt(b.dataset.days||'0',10)||1;
+      itemDays=d;
+      if(d===1){
+        itemDate=localTodayStr();
+        din.value=itemDate;
+        din.classList.remove('on');
+      }else{
+        itemDate='';
+        din.value='';
+        din.classList.remove('on');
+      }
       box.querySelectorAll('button.chip').forEach(x=>x.classList.toggle('on',x===b));
       loadItems();
     };
   });
   din.onchange=()=>{
-    itemDate=din.value||'';
-    if(itemDate){
+    itemDate=din.value||localTodayStr();
+    if(din.value!==itemDate) din.value=itemDate;
+    if(itemDate===localTodayStr()){
+      itemDays=1;
+      din.classList.remove('on');
+      box.querySelectorAll('button.chip').forEach(x=>x.classList.toggle('on',x===todayChip()));
+    }else{
       itemDays=0;
       box.querySelectorAll('button.chip').forEach(x=>x.classList.remove('on'));
       din.classList.add('on');
-    }else{
-      const first=box.querySelector('button.chip[data-days="1"]');
-      if(first){first.classList.add('on');}
     }
     loadItems();
   };
