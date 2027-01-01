@@ -33,7 +33,7 @@ func TestCinemaUIEmbeddedAndServed(t *testing.T) {
 	html := rec.Body.String()
 	mustHave := []string{
 		`data-d-theme-btn="light"`, `data-d-theme-btn="dark"`, `tgf-d-theme`,
-		`sizeNum(`, `m_size`, `localTodayStr()`, `itemQuery()`,
+		`sizeText(`, `m_size`, `localTodayStr()`, `itemQuery()`,
 		`/api/cleanup/plan?tmdb=`, `/api/cleanup/execute?tmdb=`, `/api/judge?tmdb=`, `/api/scan`,
 		`/api/categories`, `/api/records?date=`, `/api/items?date=`,
 		`X-Token`, `application/json`, `Content-Type`,
