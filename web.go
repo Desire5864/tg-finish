@@ -111,7 +111,7 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	// /healthz 不返回任何敏感数据，允许 Docker 健康检查在启用 auth_token 后仍正常探测
 	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
-		writeJSON(w, 200, map[string]any{"ok": true})
+		writeJSON(w, 200, map[string]any{"ok": true, "version": version})
 		return
 	}
 	// TMDB 公开影视背景/海报图代理：供 <img> 标签直接加载（不带自定义 Token 头），非敏感数据。

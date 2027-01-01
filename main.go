@@ -16,6 +16,9 @@ import (
 	_ "time/tzdata"
 )
 
+// version 由发布流水线通过 -ldflags "-X main.version=x.y.z" 注入覆盖
+var version = "1.1.0"
+
 func itoa(n int) string     { return fmt.Sprintf("%d", n) }
 func itoa64(n int64) string { return fmt.Sprintf("%d", n) }
 

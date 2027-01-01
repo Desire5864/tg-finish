@@ -1,7 +1,6 @@
 services:
   tg-finish:
-    build: .
-    image: tg-finish:1.0.0
+    image: ghcr.io/desire5864/tg-finish:latest
     container_name: tg-finish
     restart: unless-stopped
     # host 网络：容器与宿主共用网络栈，直接访问 127.0.0.1 上的 NanShare(8115)/CD2(19798)。
