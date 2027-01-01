@@ -765,7 +765,7 @@ async function loadItems(silent){
     rememberItems(CURRENT_ITEMS);
     if(S.page!=='items') return;
     const stOpts=[['all','全部'],['finished','已完结'],['archived','已转存'],['cleaned','已清理'],['watching','追更中'],['skipped','已跳过']];
-    pageShell().innerHTML='<div class="d-head"><div><h1>完结片库</h1><p>默认展示今天 · 支持按日期挑选 · 大小仅显示数字（不带 GiB/GB 单位）</p></div>'
+    pageShell().innerHTML='<div class="d-head"><div><h1>完结片库</h1><p>默认展示今天 · 支持按日期挑选 · 大小显示 GiB/GB 单位</p></div>'
       +'<div style="display:flex;gap:6px;align-items:center">'
         +'<button type="button" class="u-btn ghost sm" data-refresh-current>刷新</button>'
         +'<button type="button" class="u-chip'+(S.density==='card'?' on':'')+'" data-density="card">海报墙</button>'

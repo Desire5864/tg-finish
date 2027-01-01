@@ -48,6 +48,7 @@ func TestCinemaUIEmbeddedAndServed(t *testing.T) {
 		`alert(`, `confirm(`,
 		`<script src="http`, `<link rel="stylesheet" href="http`,
 		`示意封面`, `预览模式`, `快照精简`, `预览未发送`,
+		`sizeNum(`, `大小仅显示数字`, `大小（去单位）`, `大小（纯数字）`,
 	}
 	for _, m := range mustNotHave {
 		if strings.Contains(html, m) {
