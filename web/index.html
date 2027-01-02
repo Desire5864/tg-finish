@@ -243,6 +243,7 @@ input[type="text"].token-in{width:100%;padding:9px 12px;font-size:13px;border-ra
   <button type="button" class="u-btn ghost sm" data-token-open title="设置 API 访问 Token（当服务端开启 auth_token 时使用）">密钥</button>
   <button type="button" class="u-btn sm" data-scan title="手动触发本地库索引扫描（POST /api/scan）">扫描库</button>
 </header>
+<div id="pauseBanner"></div>
 <main class="d-wrap" id="pageRoot"></main>
 <div id="modalRoot"></div><div id="toastRoot"></div>
 
@@ -270,7 +271,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const RES={ok:'成功',True:'成功',finished:'已完结',not_finished:'未完结',planned:'已计划',
   dry_run:'演练',deleted:'已删除',disabled:'清理未启用',skipped:'已跳过',removed:'已移除',no_source:'未在索引中找到源目录',
   link_error:'换取链接异常',no_share_folder:'未配分享目录',missing_link:'无领取链接',
-  no_target:'无归档目标',ed2k_skip:'仅ED2K',not_115_share:'非115链接'};
+  no_target:'无归档目标',ed2k_skip:'仅ED2K',not_115_share:'非115链接',
+  paused:'已暂停',resumed:'已恢复',already_archived:'已归档跳过'};
 const resultCn=r=>{const t=String(r??'');return RES[t]||t;};
 const isOkRes=res=>/^(ok|finished|dry_run|planned|True|deleted)$/.test(String(res||''));
 const SHORT={incomplete:'集数不全',no_source:'未入索引',tmdb_missing:'TMDB 失败',
@@ -284,7 +286,7 @@ const sizeText=s=>{const raw=String(s??'').trim();if(!raw||raw==='—')return '�
 const KIND={reshare:'转存再分享',transfer:'转存',transfer_plan:'转存计划',judge:'完结判定',
   judge_skip:'判定跳过',cleanup:'清理源文件',library_scan:'库扫描',category_skip:'分类跳过',
   genre_skip:'类型跳过',category_filter:'分类设置',archive_plan:'归档计划',rollback:'数据回滚',
-  auto_cleanup:'自动清理',rescrape:'重新刮削'};
+  auto_cleanup:'自动清理',rescrape:'重新刮削',transfer_pause:'转存暂停',transfer_resume:'恢复转存'};
 const kindCn=k=>KIND[String(k??'')]||String(k??'');
 const detailCn=v=>{
   let t=String(v??'');
@@ -391,7 +393,7 @@ const S={
   recDate:localTodayStr(), recQ:'',
   msgState:'all', msgCat:'all', msgQ:'',
   actKind:'all', actRes:'all', actNoise:false, actQ:'',
-  expanded:''
+  expanded:'', pause:null
 };
 try{S.hideUnmapped=localStorage.getItem('hideUnmapped')==='1';}catch(e){}
 const ITEM_MAP={};
@@ -417,6 +419,29 @@ function closeModal(){ document.getElementById('modalRoot').innerHTML=''; }
 const ICON_X='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 const ICON_SEARCH='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>';
 function pillHtml(info){ return '<span class="u-pill p-'+info.cls+'"'+(info.tip?' title="'+esc(info.tip)+'"':'')+'>'+esc(info.t)+'</span>'; }
+function pauseBadge(r){
+  if(!r || r.pause_state!=='paused') return '';
+  const reason=String(r.pause_reason||'115 账号分享受限');
+  return '<span class="u-pill p-warn" title="转存与分享已暂停：'+esc(reason)+'">已暂停转存</span>';
+}
+async function refreshPauseBanner(){
+  const el=document.getElementById('pauseBanner');
+  if(!el) return null;
+  try{
+    const p=await j('/api/pause');
+    S.pause=p;
+    if(p && p.active){
+      el.innerHTML='<div class="warn-box" data-pause-banner style="margin:12px 24px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">'
+        +'<div><b>转存与再分享已暂停</b>：'+esc(p.reason||'115 账号分享受限')
+        +' · 暂停条目 <b>'+esc(p.paused_items||0)+'</b> 条'
+        +'<span class="u-muted" style="margin-left:6px">监测与完结判定继续运行；期间不执行转存和分享</span></div>'
+        +'<button type="button" class="u-btn sm" data-resume-pause title="确认 115 账号分享权限已恢复后再点击">恢复处理</button></div>';
+    } else {
+      el.innerHTML='';
+    }
+    return p;
+  }catch(e){ return null; }
+}
 function shareOf(r){
   if(r.has_share && r.share_ok && !r.share_vio)
     return {cls:'ok',t:r.share_expire||'长期',tip:'分享有效，到期：'+(r.share_expire||'未知')};
@@ -539,7 +564,7 @@ function dPosterCard(r){
       +'<div><h4>'+esc(r.title||'—')+'</h4><div class="yr">'+esc(r.year||'—')+' · TMDB '+esc(r.tmdb_id)+'</div></div></div>'
     +'<div class="d-pbody"><div class="ep"><span class="ell">'+esc(epText(r))+'</span><span class="mono nowrap">'+esc(sizeText(r.m_size))+'</span></div>'
       +'<div class="spec" title="'+esc(r.m_spec||'')+'">'+esc(r.m_spec||'—')+'</div>'
-      +'<div class="d-pills">'+pillHtml(shareOf(r))+pillHtml(diskOf(r))+pillHtml(stOf(r))
+      +'<div class="d-pills">'+pillHtml(shareOf(r))+pillHtml(diskOf(r))+pillHtml(stOf(r))+pauseBadge(r)
         +(cc?'<button type="button" class="u-btn danger sm" data-clean-tid="'+esc(r.tmdb_id)+'">清理</button>':'')+'</div></div></div>';
 }
 function dCompactRow(r){
@@ -553,7 +578,7 @@ function dCompactRow(r){
     +'<div style="flex:1;min-width:200px"><b style="font-size:14px">'+esc(r.title||'')+'</b> <span class="u-muted mono">'+esc(r.year||'')+'</span>'
       +'<div class="u-muted" style="font-size:11.5px;margin-top:4px">'+esc(epText(r))+' · '+esc(r.m_spec||'—')+' · TMDB '+esc(r.tmdb_id)+'</div></div>'
     +'<div class="mono nowrap" style="min-width:76px;text-align:right" title="大小">'+esc(sizeText(r.m_size))+'</div>'
-    +'<div style="display:flex;gap:5px;flex-wrap:wrap">'+pillHtml(shareOf(r))+pillHtml(diskOf(r))+pillHtml(stOf(r))+'</div>'
+    +'<div style="display:flex;gap:5px;flex-wrap:wrap">'+pillHtml(shareOf(r))+pillHtml(diskOf(r))+pillHtml(stOf(r))+pauseBadge(r)+'</div>'
     +(cc?'<button type="button" class="u-btn danger sm" data-clean-tid="'+esc(r.tmdb_id)+'">清理</button>':'')+'</div>';
 }
 function filteredItems(){
@@ -919,7 +944,7 @@ async function openItemModal(tid){
     +'<div class="m-body" style="padding-top:14px">'
       +stepTrackHtml(r)
       +'<div class="kv-grid" style="margin-top:10px">'
-        +[['季集',epText(r)],['规格',r.m_spec||'—'],['文件数',r.m_files||'—'],['大小',sizeText(r.m_size)],['分享',shareOf(r).t],['网盘源',diskOf(r).t],['消息状态',r.m_state||'—'],['条目状态',CN[r.state]||r.state||'—']]
+        +[['季集',epText(r)],['规格',r.m_spec||'—'],['文件数',r.m_files||'—'],['大小',sizeText(r.m_size)],['分享',shareOf(r).t],['网盘源',diskOf(r).t],['消息状态',r.m_state||'—'],['条目状态',CN[r.state]||r.state||'—'],['转存状态',r.pause_state==='paused'?('已暂停：'+(r.pause_reason||'115 账号分享受限')):'正常']]
           .map(([k,v])=>'<div class="kv"><span>'+k+'</span><b>'+esc(v)+'</b></div>').join('')+'</div>'
       +'<div class="info-box" style="font-size:12px">'+esc(cn(r.note)||'正常完结')+(r.m_time?' · 消息时间 '+esc(localTime(r.m_time)):'')+'</div>'
       +(r.src_path?'<div class="sec-label">源目录参考路径</div><div class="path-line">'+esc(r.src_path)+'</div>':'')
@@ -1043,6 +1068,14 @@ async function doScan(){
     else toast('库扫描未完成：'+(d.error||''),'err');
   }catch(e){ toast('库扫描失败：'+e.message,'err'); }
 }
+async function doResumePause(){
+  try{
+    const d=await j('/api/pause',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'resume',note:'页面确认：115 账号分享权限已恢复'})});
+    toast('已解除暂停：检测到 '+(d.replayed||0)+' 条暂停任务，将逐条恢复处理','ok');
+    await refreshPauseBanner();
+    loadPage(S.page,true);
+  }catch(e){ toast('恢复处理失败：'+e.message,'err'); }
+}
 
 /* ---------- 页面调度 ---------- */
 function go(p,fromHash){
@@ -1061,6 +1094,7 @@ async function loadPage(p,silent){
     else if(p==='items') await loadItems(silent);
     else if(p==='msgs') await loadMsgs();
     else if(p==='acts') await loadActs();
+    refreshPauseBanner();
   }catch(e){
     if(!silent) pageShell().innerHTML='<div class="warn-box">加载失败：'+esc(e.message)+'</div>';
   }
@@ -1097,6 +1131,7 @@ document.addEventListener('click',e=>{
     closeModal(); toast(TOKEN?'Token 已保存，正在重新请求…':'已清空 Token，正在重新请求…','info'); loadPage(S.page,false); return;
   }
   if((el=q('[data-scan]'))){ doScan(); return; }
+  if((el=q('[data-resume-pause]'))){ doResumePause(); return; }
   if((el=q('[data-save-cats]'))){ saveCats(); return; }
   if((el=q('[data-reset-cats]'))){ if(CAT){ CAT.items.forEach(r=>{r.inc=SAVED_INC.indexOf(r.name)>=0;if(r.inc)r.exc=false;}); renderCatsPage(); toast('已放弃未保存的分类更改','info'); } return; }
   if((el=q('[data-cat-refresh]'))){ loadCats(true).then(()=>toast('已重新拉取最新分类配置','info')); return; }
@@ -1168,6 +1203,8 @@ window.addEventListener('hashchange',()=>{
   const h=(location.hash||'').slice(1);
   go(VALID_PAGES.indexOf(h)>=0?h:'overview',true);
   setInterval(()=>{ if(S.page==='overview'&&!document.hidden) loadOverview(true); },15000);
+  refreshPauseBanner();
+  setInterval(()=>{ if(!document.hidden) refreshPauseBanner(); },15000);
 })();
 </script>
 </body></html>

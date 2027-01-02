@@ -38,6 +38,7 @@ func TestCinemaUIEmbeddedAndServed(t *testing.T) {
 		`/api/categories`, `/api/records?date=`, `/api/items?date=`,
 		`X-Token`, `application/json`, `Content-Type`,
 		`data-save-cats`, `data-reset-cats`, `openCleanupModal`, `js-item-date`,
+		`/api/pause`, `data-resume-pause`, `pause_state`, `transfer_pause`,
 	}
 	for _, m := range mustHave {
 		if !strings.Contains(html, m) {

@@ -33,6 +33,180 @@ type Pipeline struct {
 	lock        sync.Mutex
 	cleanupMu   sync.Mutex
 	catMu       sync.RWMutex
+	resumeMu    sync.Mutex
+	resuming    bool
+}
+
+const kvTransferPause = "transfer_pause"
+
+// resumeReplayDelay 恢复处理时两条暂停条目之间的间隔，避免恢复瞬间集中请求触发再次限流。
+var resumeReplayDelay = 2 * time.Second
+
+// TransferPauseState 全局转存暂停状态，持久化在 kv(transfer_pause)。
+type TransferPauseState struct {
+	Active     bool   `json:"active"`
+	Reason     string `json:"reason,omitempty"`
+	Since      string `json:"since,omitempty"`
+	ResumedAt  string `json:"resumed_at,omitempty"`
+	ResumeNote string `json:"resume_note,omitempty"`
+}
+
+// TransferPause 读取当前转存暂停状态（每次从 SQLite kv 读，多实例/重启保持一致）。
+func (p *Pipeline) TransferPause() TransferPauseState {
+	raw := asStr(p.Store.GetKV(kvTransferPause, ""))
+	if raw == "" {
+		return TransferPauseState{}
+	}
+	var st TransferPauseState
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return TransferPauseState{}
+	}
+	return st
+}
+
+// transferPaused 返回 (是否暂停中, 暂停原因)。
+func (p *Pipeline) transferPaused() (bool, string) {
+	st := p.TransferPause()
+	if !st.Active {
+		return false, ""
+	}
+	r := strings.TrimSpace(st.Reason)
+	if r == "" {
+		r = "115 账号分享受限"
+	}
+	return true, r
+}
+
+// PauseInfo 返回暂停状态与统计（GET /api/pause、SetTransferPause 的响应体）。
+func (p *Pipeline) PauseInfo() map[string]any {
+	st := p.TransferPause()
+	return map[string]any{
+		"active":       st.Active,
+		"reason":       st.Reason,
+		"since":        st.Since,
+		"resumed_at":   st.ResumedAt,
+		"resume_note":  st.ResumeNote,
+		"paused_items": p.Store.PausedCount(),
+	}
+}
+
+// SetTransferPause 开启/解除转存暂停（持久化到 SQLite，重启不丢）。
+//   - 开启：把当前 state='finished' 的未归档条目批量标记 pause_state='paused' 并记录原因，
+//     逐条写 transfer_pause 日志；之后任何转存/分享入口都会被拦截。
+//   - 解除：清空条目暂停标记，记录 transfer_resume 日志，并把暂停条目按顺序串行重放到正常判定流程。
+func (p *Pipeline) SetTransferPause(active bool, reason, note string) map[string]any {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	now := time.Now().Format(time.RFC3339)
+	st := p.TransferPause()
+	extra := map[string]any{}
+	if active {
+		reason = strings.TrimSpace(reason)
+		if reason == "" {
+			reason = "115 账号分享受限"
+		}
+		reason = truncate(reason, 200)
+		newly := p.Store.PauseAllFinished(reason)
+		st.Active = true
+		st.Reason = reason
+		st.Since = now
+		st.ResumedAt = ""
+		st.ResumeNote = ""
+		raw, _ := json.Marshal(st)
+		p.Store.SetKV(kvTransferPause, string(raw))
+		for _, tid := range newly {
+			p.logAction("transfer_pause", tid, "", fmt.Sprintf("暂停转存与再分享 | 原因：%s", reason), "paused")
+		}
+		p.logAction("transfer_pause", nil, "", fmt.Sprintf("转存暂停已开启（本批暂停 %d 条，累计 %d 条） | 原因：%s", len(newly), p.Store.PausedCount(), reason), "paused")
+		extra["newly_paused"] = len(newly)
+	} else {
+		note = strings.TrimSpace(note)
+		ids := p.Store.PausedItems()
+		p.Store.ClearAllPaused()
+		st.Active = false
+		st.Reason = ""
+		st.Since = ""
+		st.ResumedAt = now
+		st.ResumeNote = note
+		raw, _ := json.Marshal(st)
+		p.Store.SetKV(kvTransferPause, string(raw))
+		p.logAction("transfer_resume", nil, "", fmt.Sprintf("转存暂停已解除（待恢复处理 %d 条） | 备注：%s", len(ids), note), "resumed")
+		tids := make([]int64, 0, len(ids))
+		for _, r := range ids {
+			tids = append(tids, asInt(r["tmdb_id"]))
+		}
+		p.startResumeReplay(tids)
+		extra["replayed"] = len(tids)
+	}
+	out := p.PauseInfo()
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+// startResumeReplay 在解除暂停后按顺序逐条重放暂停条目；期间若再次暂停会立即中止剩余条目。
+func (p *Pipeline) startResumeReplay(ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	p.resumeMu.Lock()
+	if p.resuming {
+		p.resumeMu.Unlock()
+		p.logAction("transfer_resume", nil, "", fmt.Sprintf("已有恢复处理在执行，本批 %d 条交给常规巡检重试", len(ids)), "queued")
+		return
+	}
+	p.resuming = true
+	p.resumeMu.Unlock()
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("WARN pipeline | 恢复处理异常: %v", rec)
+			}
+			p.resumeMu.Lock()
+			p.resuming = false
+			p.resumeMu.Unlock()
+		}()
+		for i, tid := range ids {
+			if active, _ := p.transferPaused(); active {
+				log.Printf("INFO pipeline | 恢复处理中止：期间已重新暂停，剩余 %d 条保持 finished 待下次恢复", len(ids)-i)
+				return
+			}
+			p.Judge(tid, "resume", nil)
+			if i < len(ids)-1 && resumeReplayDelay > 0 {
+				time.Sleep(resumeReplayDelay)
+			}
+		}
+	}()
+}
+
+// pauseTransfer 暂停期间的替代路径：不调用任何转存/分享适配器，把条目标记为暂停并记录原因。
+// 只在首次进入暂停时写 transfer_pause 日志，重复判定/重试不刷屏；已归档/已清理条目不回退状态。
+func (p *Pipeline) pauseTransfer(tmdbID int64, item map[string]any, reason, trigger string) map[string]any {
+	if item == nil {
+		item = p.Store.GetItem(tmdbID)
+	}
+	if item != nil {
+		if st := asStr(item["state"]); st == "archived" || st == "cleaned" {
+			return map[string]any{"kind": "transfer", "ok": false, "reason": "already_archived", "duplicate": true}
+		}
+	}
+	if reason == "" {
+		reason = "115 账号分享受限"
+	}
+	already := item != nil && asStr(item["pause_state"]) == "paused"
+	fields := map[string]any{"pause_state": "paused", "pause_reason": truncate(reason, 200)}
+	if !already {
+		fields["paused_at"] = "now"
+		if item == nil || asStr(item["state"]) == "" || asStr(item["state"]) == "watching" {
+			fields["state"] = "finished"
+		}
+	}
+	p.anyTouch(tmdbID, fields)
+	if !already {
+		p.logAction("transfer_pause", tmdbID, "", fmt.Sprintf("暂停转存与再分享 | 触发=%s | 原因：%s", trigger, reason), "paused")
+	}
+	return map[string]any{"kind": "transfer_pause", "ok": false, "paused": true, "reason": "paused:" + reason}
 }
 
 func NewPipeline(cfg *Config, store *Store, tmdb *TMDB, adapter Adapter, cleaner *Cleaner) *Pipeline {
@@ -329,11 +503,20 @@ func (p *Pipeline) judgeLocked(tmdbID int64, trigger string, msg map[string]any)
 	p.anyTouch(tmdbID, finFields)
 	p.logAction("judge", tmdbID, "", detail, "finished")
 
-	if p.Cfg.Finish.AlwaysReshare || localPath == "" {
+	if curState == "archived" || curState == "cleaned" {
+		// 已归档/已清理：不再重复执行转存与分享
+		result["actions"] = append(result["actions"].([]any), map[string]any{"kind": "transfer", "ok": false, "reason": "already_archived", "duplicate": true})
+	} else if paused, pReason := p.transferPaused(); paused {
+		// 暂停转存期间：判定/监测照常，仅跳过转存与再分享并记录暂停状态
+		tr := p.pauseTransfer(tmdbID, item, pReason, trigger)
+		result["actions"] = append(result["actions"].([]any), tr)
+		result["paused"] = true
+		result["pause_reason"] = pReason
+	} else if p.Cfg.Finish.AlwaysReshare || localPath == "" {
 		tr := p.planTransfer(tmdbID, item, msg)
 		result["actions"] = append(result["actions"].([]any), tr)
 		if ok, _ := tr["ok"].(bool); ok && tr["dry_run"] != true && curState != "cleaned" {
-			p.anyTouch(tmdbID, map[string]any{"state": "archived", "archived_at": "now"})
+			p.anyTouch(tmdbID, map[string]any{"state": "archived", "archived_at": "now", "pause_state": "", "pause_reason": "", "paused_at": ""})
 		}
 	}
 	if p.Notifier != nil && p.Cfg.Notify.OnFinish {
@@ -348,6 +531,25 @@ func (p *Pipeline) targetFor(item map[string]any) string {
 }
 
 func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[string]any) map[string]any {
+	if fresh := p.Store.GetItem(tmdbID); fresh != nil {
+		item = fresh
+	}
+	if item == nil {
+		item = map[string]any{}
+	}
+	// 幂等防重复：已归档/已清理，或已有成功转存/分享记录 → 绝不重复执行转存/分享
+	curState := asStr(item["state"])
+	if curState == "archived" || curState == "cleaned" || p.Store.HasSuccessfulTransfer(tmdbID) {
+		if curState != "archived" && curState != "cleaned" {
+			p.anyTouch(tmdbID, map[string]any{"state": "archived", "archived_at": "now", "pause_state": "", "pause_reason": "", "paused_at": ""})
+		}
+		p.logAction("transfer_plan", tmdbID, "", "已转存或已有成功分享记录，跳过重复转存/分享", "already_archived")
+		return map[string]any{"kind": "transfer", "ok": false, "reason": "already_archived", "duplicate": true}
+	}
+	// 暂停转存期间：在取链/解析目录/任何转存分享调用之前直接拦截
+	if paused, pReason := p.transferPaused(); paused {
+		return p.pauseTransfer(tmdbID, item, pReason, "planTransfer")
+	}
 	if msg == nil {
 		row := p.Store.LatestFinishedMessage(tmdbID)
 		if row != nil {
@@ -431,6 +633,9 @@ func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[strin
 			p.logAction("transfer", tmdbID, "", shareNote, "no_share_folder")
 			return map[string]any{"kind": "transfer", "ok": false, "reason": "no_share_folder", "detail": shareNote}
 		}
+		if paused, pReason := p.transferPaused(); paused {
+			return p.pauseTransfer(tmdbID, item, pReason, "before_reshare")
+		}
 		r := p.Adapter.SubmitShareStrm(link, true, shareIndex)
 		p.logAction("reshare", tmdbID, shareNote, fmt.Sprintf("%s -> %s", link, r.Code), boolStr(r.OK))
 		if r.OK {
@@ -445,6 +650,9 @@ func (p *Pipeline) planTransfer(tmdbID int64, item map[string]any, msg map[strin
 	if rel == "" {
 		p.logAction("transfer", tmdbID, "", "无法推导目标目录（分类未映射）", "no_target")
 		return map[string]any{"kind": "transfer", "ok": false, "reason": "no_target"}
+	}
+	if paused, pReason := p.transferPaused(); paused {
+		return p.pauseTransfer(tmdbID, item, pReason, "before_transfer")
 	}
 	r := p.Adapter.TransferShare(link, pw, rel)
 	p.logAction("transfer", tmdbID, rel, fmt.Sprintf("%s -> %s", link, r.Code), boolStr(r.OK))
@@ -545,7 +753,7 @@ func (p *Pipeline) CheckHotItems(limit int) []map[string]any {
 	// 判完结后转存/再分享失败会停在 finished：冷却 15 分钟以上的条目在完结巡检时重试
 	for _, it := range p.Store.FinishedForRetry(autoRetryCooldownMinutes) {
 		tid := asInt(it["tmdb_id"])
-		if seen[tid] {
+		if seen[tid] || asStr(it["pause_state"]) == "paused" {
 			continue
 		}
 		if p.Cfg.Finish.AlwaysReshare || asStr(it["local_path"]) == "" {

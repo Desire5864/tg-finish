@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS items(
   share_detail TEXT,
   share_expire TEXT,
   share_vio INTEGER DEFAULT 0,
+  pause_state TEXT DEFAULT '',
+  pause_reason TEXT,
+  paused_at TEXT,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS actions(
@@ -122,6 +125,9 @@ func OpenStore(path string) (*Store, error) {
 		db.Exec("ALTER TABLE messages ADD COLUMN " + col + " TEXT")
 	}
 	for _, col := range []string{"share_url", "share_state", "share_checked", "share_detail", "share_expire", "share_vio"} {
+		db.Exec("ALTER TABLE items ADD COLUMN " + col + " TEXT")
+	}
+	for _, col := range []string{"pause_state", "pause_reason", "paused_at"} {
 		db.Exec("ALTER TABLE items ADD COLUMN " + col + " TEXT")
 	}
 	return s, nil
@@ -392,9 +398,60 @@ func (s *Store) ArchivedBefore(minutes int) []map[string]any {
 }
 
 // FinishedForRetry 返回卡在 finished（上次转存/再分享失败）超过指定分钟数的条目。
+// 暂停转存的条目（pause_state='paused'）不参与自动重试，避免恢复前误触发转存/分享。
 func (s *Store) FinishedForRetry(minutes int) []map[string]any {
-	return s.query(`SELECT * FROM items WHERE state='finished' AND updated_at <= datetime('now', ?)
+	return s.query(`SELECT * FROM items WHERE state='finished' AND IFNULL(pause_state,'')<>'paused' AND updated_at <= datetime('now', ?)
 		ORDER BY updated_at LIMIT 50`, fmt.Sprintf("-%d minutes", minutes))
+}
+
+// PausedCount 返回当前处于转存暂停状态的条目数。
+func (s *Store) PausedCount() int {
+	rows := s.query("SELECT COUNT(*) AS n FROM items WHERE pause_state='paused'")
+	if len(rows) == 0 {
+		return 0
+	}
+	return int(asInt(rows[0]["n"]))
+}
+
+// PausedItems 返回全部暂停中的条目（按暂停时间、tmdb_id 升序，恢复处理时逐条重放）。
+func (s *Store) PausedItems() []map[string]any {
+	return s.query("SELECT tmdb_id, title, category, paused_at FROM items WHERE pause_state='paused' ORDER BY IFNULL(paused_at,'') ASC, tmdb_id ASC")
+}
+
+// PauseAllFinished 把当前 state='finished' 且未暂停的条目全部标记为暂停，
+// 返回本次新暂停的 tmdb_id 列表（已归档/已清理/追更中/已暂停的条目不受影响）。
+func (s *Store) PauseAllFinished(reason string) []int64 {
+	reason = truncate(reason, 200)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT tmdb_id FROM items WHERE state='finished' AND IFNULL(pause_state,'')<>'paused' ORDER BY updated_at DESC, tmdb_id`)
+	if err != nil {
+		return nil
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil
+	}
+	_, _ = s.db.Exec(`UPDATE items SET pause_state='paused', pause_reason=?, paused_at=datetime('now')
+		WHERE state='finished' AND IFNULL(pause_state,'')<>'paused'`, reason)
+	return ids
+}
+
+// ClearAllPaused 清空所有条目的暂停标记（恢复处理时调用，动作记录保留在 actions 审计表）。
+func (s *Store) ClearAllPaused() {
+	s.exec("UPDATE items SET pause_state='', pause_reason='', paused_at='' WHERE pause_state='paused'")
+}
+
+// HasSuccessfulTransfer 判断条目是否已有成功的转存/分享记录（防重复分享的幂等依据）。
+func (s *Store) HasSuccessfulTransfer(tmdbID int64) bool {
+	return len(s.query(`SELECT 1 FROM actions WHERE tmdb_id=? AND kind IN ('reshare','transfer') AND result='True' LIMIT 1`, tmdbID)) > 0
 }
 
 func (s *Store) GetItem(tmdbID int64) map[string]any {

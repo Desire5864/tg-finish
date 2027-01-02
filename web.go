@@ -170,6 +170,9 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case p == "/api/tmdb/art":
 			s.handleArtBatch(w, r)
 			return
+		case p == "/api/pause":
+			writeJSON(w, 200, s.pipeline.PauseInfo())
+			return
 		case p == "/api/cleanup/plan" || p == "/api/library":
 			tids := parseTIDs(q.Get("tmdb"))
 			writeJSON(w, 200, s.pipeline.cleanupPlan(tids))
@@ -210,6 +213,26 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/api/categories":
 			s.handleCategoriesPost(w, r)
+			return
+		case "/api/pause":
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			var b struct {
+				Action string `json:"action"`
+				Reason string `json:"reason"`
+				Note   string `json:"note"`
+			}
+			if err := json.Unmarshal(body, &b); err != nil {
+				writeJSON(w, 400, map[string]any{"error": "bad json"})
+				return
+			}
+			switch b.Action {
+			case "pause":
+				writeJSON(w, 200, s.pipeline.SetTransferPause(true, b.Reason, b.Note))
+			case "resume":
+				writeJSON(w, 200, s.pipeline.SetTransferPause(false, b.Reason, b.Note))
+			default:
+				writeJSON(w, 400, map[string]any{"error": "action must be pause or resume"})
+			}
 			return
 		case "/api/cleanup/execute":
 			tid := intParam(q, "tmdb", 0)
